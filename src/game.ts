@@ -3,7 +3,14 @@ export type Modifier =
   | { kind: "swap" }
   | { kind: "custom"; text: string; points: number };
 
+export const MAX_VIDEO = 100 * 1024 * 1024;
+export const validVideo = (v: unknown): v is Blob =>
+  v instanceof Blob &&
+  v.size > 0 &&
+  v.size <= MAX_VIDEO &&
+  (v.type === "video/mp4" || v.type === "video/webm");
 export type Card = {
+  video?: Blob;
   removed?: true;
   secret?: boolean;
   modifier?: Modifier;
@@ -37,6 +44,13 @@ export type Round = {
   replyUntil?: number;
   pausedReply?: number;
   questionPaused?: boolean;
+  playback?: {
+    id: string;
+    playing: boolean;
+    position: number;
+    at: number;
+    waiting: boolean;
+  };
   timedOut?: number;
   recipient?: number;
   outcome?: string;
@@ -58,6 +72,12 @@ export type Session = {
 export type Action =
   | { type: "open" | "pick" | "pass"; id: number }
   | { type: "apply"; id?: number }
+  | {
+      type: "video";
+      id: string;
+      command: "play" | "pause" | "ended";
+      position: number;
+    }
   | { type: "decline" }
   | { type: "edit"; id: number; score: number }
   | {
@@ -189,6 +209,10 @@ export function signed(points: number) {
   return (points > 0 ? "+" : "−") + Math.abs(points);
 }
 
+function positionAt(play: NonNullable<Round["playback"]>, now: number) {
+  return play.position + (play.playing ? Math.max(0, now - play.at) / 1000 : 0);
+}
+
 export function step(game: Session, event: Action, now = Date.now()): Session {
   const { pack, round: prev, teams, undo } = game;
   // Check the deadline here too, in case a late click beats the browser timer.
@@ -205,6 +229,7 @@ export function step(game: Session, event: Action, now = Date.now()): Session {
       ...game,
       round: {
         ...old,
+        playback: old.playback && { ...old.playback, at: now },
         replyUntil:
           old.selected === null || old.pausedReply !== undefined
             ? undefined
@@ -215,6 +240,12 @@ export function step(game: Session, event: Action, now = Date.now()): Session {
     };
   }
   const before = { ...prev, left: remaining(prev, now) };
+  if (prev.playback)
+    before.playback = {
+      ...prev.playback,
+      position: positionAt(prev.playback, now),
+      at: now,
+    };
   const r = structuredClone(before);
   const save = () => ({
     ...game,
@@ -238,6 +269,7 @@ export function step(game: Session, event: Action, now = Date.now()): Session {
   }
   if (r.final) return game;
   if (event.type === "finish") {
+    delete r.playback;
     r.final = true;
     r.selected = null;
     delete r.replyUntil;
@@ -270,10 +302,23 @@ export function step(game: Session, event: Action, now = Date.now()): Session {
     delete r.questionPaused;
     const card = cardAt(field, event.id);
     const special = card.secret || card.modifier;
+    delete r.playback;
+    if (card.video && !card.modifier) {
+      r.playback = {
+        id: Array.from(crypto.getRandomValues(new Uint32Array(4))).join("-"),
+        playing: false,
+        position: 0,
+        at: now,
+        waiting: !!card.secret || pack.auto,
+      };
+    }
     Object.assign(r, {
       current: event.id,
       left: special ? 0 : pack.duration * 1000,
-      deadline: !special && pack.auto ? now + pack.duration * 1000 : null,
+      deadline:
+        !special && !card.video && pack.auto
+          ? now + pack.duration * 1000
+          : null,
       reveal: 0,
       rejected: [],
       selected: null,
@@ -290,9 +335,42 @@ export function step(game: Session, event: Action, now = Date.now()): Session {
     r.recipient = event.id;
     if (!modifier) {
       r.selected = event.id;
-      r.replyUntil = now + ANSWER_SECONDS * 1000;
+      if (r.playback) r.pausedReply = ANSWER_SECONDS * 1000;
+      else r.replyUntil = now + ANSWER_SECONDS * 1000;
     }
     return save();
+  }
+  const play = r.playback;
+  if (event.type === "video") {
+    if (
+      !play ||
+      play.id !== event.id ||
+      r.reveal ||
+      !Number.isFinite(event.position) ||
+      event.position < 0
+    )
+      return game;
+    play.playing = event.command === "play";
+    play.position = event.position;
+    if (event.command === "ended" && play.waiting && !r.resolved) {
+      play.waiting = false;
+      if (r.selected !== null && r.pausedReply !== undefined) {
+        r.replyUntil = now + r.pausedReply;
+        delete r.pausedReply;
+      } else if (r.selected === null) r.deadline = now + r.left;
+    }
+    // Video controls should not displace scoring actions in the undo stack.
+    return { ...game, round: r };
+  }
+  if (play) {
+    if (
+      ["pick", "resume", "restart", "right", "wrong", "timeout"].includes(
+        event.type,
+      )
+    )
+      play.waiting = false;
+    if (["pick", "right", "wrong", "timeout"].includes(event.type))
+      play.playing = false;
   }
   if (modifier && !r.resolved) {
     const actor = r.recipient ?? r.turn;
@@ -326,6 +404,11 @@ export function step(game: Session, event: Action, now = Date.now()): Session {
         r.outcome = teams[id] + " · " + signed(points);
       } else r.outcome = "Выполнено";
     } else return game;
+    if (modifier.kind === "gift") {
+      const change = event.type === "decline" ? -1000 : 1000;
+      r.scores[actor] += change;
+      r.outcome += "   /   " + teams[actor] + " · " + signed(change);
+    }
     r.resolved = true;
     return save();
   }
@@ -357,6 +440,7 @@ export function step(game: Session, event: Action, now = Date.now()): Session {
     delete r.pausedReply;
   };
   if (event.type === "close") {
+    delete r.playback;
     r.used.push(r.current);
     r.current = null;
     r.deadline = null;
@@ -368,6 +452,7 @@ export function step(game: Session, event: Action, now = Date.now()): Session {
     r.deadline = null;
     r.resolved = true;
     clearPick();
+    delete r.playback;
     r.reveal = event.type === "answer" ? 1 : 2;
     return save();
   }
@@ -454,12 +539,18 @@ export function screen({ pack: p, teams, round: r }: Session, now: number) {
     return {
       mode: "special" as const,
       passing: false,
-      title: "Модификатор",
+      title:
+        c.modifier.kind === "gift" && r.resolved
+          ? "Результат выбора"
+          : "Модификатор",
       actor:
         r.recipient === undefined
           ? teams[r.turn]
           : teams[r.turn] + " → " + teams[r.recipient],
-      text: rule(c.modifier),
+      text:
+        c.modifier.kind === "gift" && r.resolved
+          ? "Если ты подарил баллы, то получай себе бонус в 1000 баллов. Если ты зажал баллы другой команде, получай штраф в 1000 баллов."
+          : rule(c.modifier),
       outcome: r.outcome,
     };
   return {
@@ -473,6 +564,16 @@ export function screen({ pack: p, teams, round: r }: Session, now: number) {
     done: r.resolved,
     text: [c.q, c.a, c.s][r.reveal],
     image: [c.qi, c.ai, c.si][r.reveal] || "",
+    video:
+      r.reveal === 0 && c.video && r.playback
+        ? {
+            id: r.playback.id,
+            size: c.video.size,
+            type: c.video.type,
+            position: positionAt(r.playback, now),
+            playing: r.playback.playing,
+          }
+        : undefined,
     left: r.selected === null ? remaining(r, now) : replyRemaining(r, now),
     paused:
       !r.resolved &&
@@ -494,6 +595,7 @@ export function valid(p: Pack) {
     if (!c) return false;
     if (c.removed === true) {
       return (
+        c.video === undefined &&
         c.q === "" &&
         c.a === "" &&
         c.s === "" &&
@@ -506,9 +608,10 @@ export function valid(p: Pack) {
     }
     return (
       c.removed === undefined &&
+      (c.video === undefined || validVideo(c.video)) &&
       (c.secret === undefined || typeof c.secret === "boolean") &&
       (c.modifier === undefined
-        ? (text(c.q) || !!c.qi) && (text(c.a) || !!c.ai)
+        ? (text(c.q) || !!c.qi || !!c.video) && (text(c.a) || !!c.ai)
         : validModifier(c.modifier, c.secret)) &&
       [c.q, c.a, c.s].every((v) => typeof v === "string") &&
       [c.qi, c.ai, c.si].every(img)

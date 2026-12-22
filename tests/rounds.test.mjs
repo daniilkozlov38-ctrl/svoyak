@@ -124,12 +124,12 @@ test("a later round supports multiple topics, fixed modifiers and scaled penalti
   let g = advance(start(p, teams));
   g = act(act(act(g, "open", 0, 1), "apply", 0, 1), "close");
   assert.equal(screen(g, 0).mode, "grid");
-  assert.deepEqual(g.round.scores, [0, 700]);
+  assert.deepEqual(g.round.scores, [1000, 700]);
   g = act(act(act(g, "open"), "pick"), "wrong", 500);
-  assert.deepEqual(g.round.scores, [-200, 700]);
+  assert.deepEqual(g.round.scores, [800, 700]);
   g = act(act(g, "close"), "nextRound");
   g = act(act(act(g, "open"), "pick"), "timeout", 15000);
-  assert.deepEqual(g.round.scores, [-500, 700]);
+  assert.deepEqual(g.round.scores, [500, 700]);
 });
 
 test("the host can freeze the question and then pause a reply, judge or resume after reload", () => {

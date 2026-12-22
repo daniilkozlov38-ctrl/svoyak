@@ -29,6 +29,7 @@ import {
   step,
   makeCode,
 } from "./game";
+import { HostVideo, BoardVideo } from "./videos";
 import { SpecialBoard, SpecialHost } from "./special";
 import { connect, type Link, type Packet } from "./link";
 export const colors = [
@@ -199,9 +200,11 @@ function Final({
   );
 }
 function Question({
+  code,
   data,
   at,
 }: {
+  code: string;
   data: Extract<Screen, { mode: "card" }>;
   at: number;
 }) {
@@ -234,7 +237,7 @@ function Question({
     };
   }, [data.text, data.image]);
   return (
-    <div className="question">
+    <div className={"question" + (data.video ? " videoQuestion" : "")}>
       <div className="eyebrow">
         {data.label && data.label + "　/　"}
         {data.topic}　/　{data.price}
@@ -252,7 +255,20 @@ function Question({
       ) : (
         <div className={"time " + (low ? "low" : "")}>{clock(left)}</div>
       )}
-      <div className="fit" ref={box} key={data.text}>
+      {data.video && (
+        <BoardVideo
+          key={data.video.id}
+          code={code}
+          video={data.video}
+          at={at}
+        />
+      )}
+      <div
+        className="fit"
+        ref={box}
+        key={data.text}
+        hidden={!!data.video && !data.text && !data.image}
+      >
         <Rich value={data.text} image={data.image} />
       </div>
       {!data.stage && (
@@ -295,7 +311,7 @@ export function Board({ code }: { code: string }) {
       ) : d.mode === "special" ? (
         <SpecialBoard data={d} />
       ) : d.mode === "card" ? (
-        <Question data={d} at={p!.at} />
+        <Question code={code} data={d} at={p!.at} />
       ) : (
         <>
           <header>
@@ -554,6 +570,15 @@ export function Host({
             </div>
             <div className="prompt">
               <Rich value={c.q} image={c.qi} />
+              {c.video && r.playback && (
+                <HostVideo
+                  key={r.playback.id}
+                  code={g.code}
+                  state={r.playback}
+                  file={c.video}
+                  act={doIt}
+                />
+              )}
             </div>
             <hr />
             <div className="between">
@@ -617,7 +642,7 @@ export function Host({
                   ) : (
                     <>
                       <Play />
-                      Продолжить
+                      {r.playback?.waiting ? "Пуск" : "Продолжить"}
                     </>
                   )}
                 </button>

@@ -155,14 +155,25 @@ function Join() {
     </main>
   );
 }
-function download({ localId: _id, ...p }: Game) {
-  const a = document.createElement("a");
-  a.href = URL.createObjectURL(
-    new Blob([JSON.stringify(p, null, 2)], { type: "application/json" }),
+function hasVideo(p: Pack) {
+  return allRounds(p).some((topics) =>
+    topics.some((t) => t.cards.some((c) => !!c.video)),
   );
-  a.download = p.title + ".json";
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+async function download({ localId: _id, ...p }: Game) {
+  try {
+    const archive = hasVideo(p);
+    const blob = archive
+      ? await (await import("./archive")).exportZip(p)
+      : new Blob([JSON.stringify(p, null, 2)], { type: "application/json" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = p.title + (archive ? ".zip" : ".json");
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 30000);
+  } catch {
+    alert("Не удалось скачать игру. Проверьте свободное место в браузере.");
+  }
 }
 // A reload can interrupt IndexedDB just after the board receives an action.
 // Bridge that window with a small per-tab snapshot, without copying the pack.
@@ -193,6 +204,7 @@ function Library({ hosting }: { hosting: boolean }) {
     [editing, edit] = useState<Draft>(),
     [drafts, setDrafts] = useState<Draft[]>([]);
   const [error, warn] = useState("");
+  const [packing, packStatus] = useState("");
   useEffect(() => {
     Promise.all([get<Pack[]>("games"), get<Session>("session"), readDrafts()])
       .then(([a, b, saved]) => {
@@ -262,11 +274,26 @@ function Library({ hosting }: { hosting: boolean }) {
     return <div className="wrap">{error || "Открываем библиотеку…"}</div>;
   async function upload(file: File) {
     try {
-      const p = JSON.parse(await file.text());
+      packStatus("Открываем игру…");
+      const p: Pack = /\.zip$/i.test(file.name)
+        ? await (await import("./archive")).importZip(file)
+        : JSON.parse(await file.text());
       if (!valid(p)) throw Error();
-      update([...packs!, asNewGame(p)]);
+      const items = [...packs!, asNewGame(p)];
+      try {
+        await set("games", items);
+        list(items);
+      } catch {
+        alert(
+          "Не удалось сохранить игру. Проверьте свободное место в браузере.",
+        );
+      }
     } catch {
-      alert("Файл не подходит. Выберите комплект JSON в формате Свояка.");
+      alert(
+        "Выберите игру Свояка в формате JSON или ZIP со всеми видеофайлами.",
+      );
+    } finally {
+      packStatus("");
     }
   }
   return (
@@ -309,7 +336,12 @@ function Library({ hosting }: { hosting: boolean }) {
           }}
         />
       ) : (
-        <div className="wrap library">
+        <div className="wrap library" inert={!!packing}>
+          {packing && (
+            <div className="archiveStatus" role="status">
+              {packing}
+            </div>
+          )}
           <header>
             <Logo />
             <a className="button" href="#join">
@@ -440,7 +472,7 @@ function Library({ hosting }: { hosting: boolean }) {
                 Импорт
                 <input
                   type="file"
-                  accept=".json"
+                  accept=".json,.zip"
                   hidden
                   onChange={(e) => {
                     const f = e.target.files?.[0];
@@ -505,8 +537,15 @@ function Library({ hosting }: { hosting: boolean }) {
                 </button>
                 <button
                   className="plain"
-                  title="Скачать JSON"
-                  onClick={() => download(p)}
+                  title={hasVideo(p) ? "Скачать ZIP с видео" : "Скачать JSON"}
+                  onClick={async () => {
+                    packStatus("Готовим файл игры…");
+                    try {
+                      await download(p);
+                    } finally {
+                      packStatus("");
+                    }
+                  }}
                 >
                   <Download />
                 </button>
@@ -529,7 +568,8 @@ function Library({ hosting }: { hosting: boolean }) {
           ))}
           <p className="note">
             Игры, черновики и последняя партия хранятся в этом браузере. Для
-            переноса на другой компьютер скачайте игру в JSON.
+            переноса скачайте игру. Комплекты с видео сохраняются в ZIP,
+            остальные в JSON.
           </p>
           {game?.round.final && (
             <button onClick={go}>Итоги последней игры</button>

@@ -1102,3 +1102,105 @@ hr {
 .grid .omitted {
   visibility: hidden;
 }
+
+.videoInput,
+.hostVideo {
+  margin-top: 16px;
+}
+.videoInput .between,
+.videoButtons {
+  flex-wrap: wrap;
+}
+.videoInput .link {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 40px;
+  font-weight: 750;
+}
+.videoInput small {
+  color: #576889;
+}
+.videoInput video,
+.hostVideo video {
+  display: block;
+  width: 100%;
+  max-height: 32vh;
+  background: #0a1028;
+  border-radius: 12px;
+  margin: 8px 0;
+}
+.videoButtons button {
+  padding: 8px 12px;
+}
+.hostVideo .note {
+  margin: 10px 0 0;
+}
+.archiveStatus {
+  position: fixed;
+  z-index: 10;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: #f4f6fbdd;
+  font-size: 20px;
+  font-weight: 800;
+}
+.videoQuestion {
+  padding: 1vh 1vw;
+}
+.videoQuestion .time {
+  font-size: min(6vw, 9vh);
+  margin: 0;
+}
+.videoQuestion .fit {
+  flex: 0 1 auto;
+  min-height: 0;
+  max-height: 24vh;
+  font-size: min(2.7vw, 5vh);
+}
+.videoQuestion .fit[hidden] {
+  display: none;
+}
+.videoQuestion .fit img {
+  max-height: 14vh;
+}
+.boardVideo {
+  display: grid;
+  place-items: center;
+  min-height: 0;
+  flex: 1 1 0;
+  width: 100%;
+  margin: 1vh 0;
+  position: relative;
+  font-size: min(3vw, 5vh);
+  font-weight: 750;
+}
+.boardVideo video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.boardVideo button {
+  color: var(--ink);
+}
+.boardVideo .allowVideo {
+  z-index: 1;
+  position: absolute;
+}
+.boardVideo .boardSound {
+  position: absolute;
+  bottom: 1vh;
+  right: 1vw;
+  opacity: 0.8;
+  padding: 8px;
+}
+
+.boardVideo .manualVideo {
+  font-size: clamp(14px, 2vh, 20px);
+  color: var(--ink);
+  background: white;
+  align-self: start;
+}

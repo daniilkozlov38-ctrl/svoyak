@@ -40,6 +40,7 @@ export function localRelay({ code, host, status, receive }: Options): Link {
         }
         const { frame, elapsed } = await response.json();
         if (frame.running) frame.left = Math.max(0, frame.left - elapsed);
+        if (frame.video?.playing) frame.video.position += elapsed / 1000;
         version = response.headers.get("etag") || "";
         receive?.({ frame, at: Date.now() });
         status("В эфире");

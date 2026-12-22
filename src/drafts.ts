@@ -54,7 +54,9 @@ export function finish(items: Game[], draft: Draft) {
 
 export function complete(card: Card) {
   if (card.modifier) return validModifier(card.modifier, card.secret);
-  return Boolean((card.q.trim() || card.qi) && (card.a.trim() || card.ai));
+  return Boolean(
+    (card.q.trim() || card.qi || card.video) && (card.a.trim() || card.ai),
+  );
 }
 
 // These helpers operate on the editor's private copy of the pack.

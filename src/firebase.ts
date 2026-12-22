@@ -66,7 +66,10 @@ export async function cloud({ host, code, receive, status }: Options) {
         }
         // Recreate the current frame at retry time so the clock stays accurate.
         status("Повторяем подключение…");
-        retry = window.setTimeout(() => push(attempt + 1), 1000 * (attempt + 1));
+        retry = window.setTimeout(
+          () => push(attempt + 1),
+          1000 * (attempt + 1),
+        );
       },
     );
   }
@@ -88,11 +91,9 @@ export async function cloud({ host, code, receive, status }: Options) {
             return;
           }
           const frame = JSON.parse(v.data);
-          if (frame.running)
-            frame.left = Math.max(
-              0,
-              frame.left - Math.max(0, Date.now() + offset - v.at),
-            );
+          const elapsed = Math.max(0, Date.now() + offset - v.at);
+          if (frame.running) frame.left = Math.max(0, frame.left - elapsed);
+          if (frame.video?.playing) frame.video.position += elapsed / 1000;
           receive?.({ frame, at: Date.now() });
           status("В эфире");
         },

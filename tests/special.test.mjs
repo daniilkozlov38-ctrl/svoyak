@@ -87,8 +87,25 @@ test("gift is optional and cannot go to the deciding team, loss can affect anyon
   assert.equal(g.round.deadline, null);
   const skip = act(g, "decline");
   assert.ok(skip.round.resolved);
-  assert.deepEqual(skip.round.scores, [0, 0, 0]);
-  assert.deepEqual(act(g, "apply", 2).round.scores, [0, 0, 1000]);
+  assert.deepEqual(skip.round.scores, [-1000, 0, 0]);
+  assert.doesNotMatch(screen(g, 100).text, /штраф/);
+  const given = act(g, "apply", 2);
+  assert.deepEqual(given.round.scores, [1000, 0, 1000]);
+  for (const done of [skip, given]) {
+    const slide = screen(done, 100);
+    assert.equal(slide.title, "Результат выбора");
+    assert.match(
+      slide.text,
+      /Если ты подарил.*1000 баллов.*Если ты зажал.*штраф в 1000 баллов/,
+    );
+    assert.equal(act(done, "decline"), done);
+    assert.equal(act(done, "apply", 1), done);
+    assert.deepEqual(screen(act(done, "undo"), 100), screen(g, 100));
+    assert.deepEqual(act(done, "undo").round.scores, [0, 0, 0]);
+  }
+  const passed = act(open(mod({ kind: "gift", points: 350 }, true)), "pass", 2);
+  assert.deepEqual(act(passed, "apply", 1).round.scores, [0, 350, 1000]);
+  assert.deepEqual(act(passed, "decline").round.scores, [0, 0, -1000]);
   const loss = open(mod({ kind: "loss", points: 1000 }));
   assert.equal(act(loss, "decline"), loss);
   assert.deepEqual(act(loss, "apply", 0).round.scores, [-1000, 0, 0]);

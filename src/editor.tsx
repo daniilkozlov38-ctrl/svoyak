@@ -28,6 +28,7 @@ import {
   type Card,
 } from "./game";
 import { blank } from "./demo";
+import { VideoInput, readClip } from "./videos";
 import { Rich } from "./ui";
 export function Editor({
   initial,
@@ -140,6 +141,21 @@ export function Editor({
     });
     remember(undefined);
   }
+  async function attachVideo(file: File) {
+    setUploads((n) => n + 1);
+    try {
+      const video = await readClip(file);
+      set((old) => {
+        const next = structuredClone(old);
+        topicsAt(next, roundIndex)[row].cards[col].video = video;
+        return next;
+      });
+    } catch (e) {
+      alert(e instanceof Error ? e.message : "Не удалось загрузить видео.");
+    } finally {
+      setUploads((n) => n - 1);
+    }
+  }
   async function upload(file: File, k: string) {
     if (
       !["image/png", "image/jpeg", "image/webp"].includes(file.type) ||
@@ -239,7 +255,7 @@ export function Editor({
           {finishing ? (
             "Сохраняем игру…"
           ) : uploads ? (
-            "Загружаем рисунок…"
+            "Загружаем файл…"
           ) : state === "failed" ? (
             <>
               <span className="failed">Черновик не сохранён</span>
@@ -535,6 +551,12 @@ export function Editor({
             )}
             {!card.removed && !card.modifier && (
               <>
+                <VideoInput
+                  video={card.video}
+                  busy={!!uploads}
+                  upload={attachVideo}
+                  remove={() => changeCard({ video: undefined })}
+                />
                 <p className="note">
                   Для формул используйте $…$ или $$…$$. Например,{" "}
                   {"$\\frac{1}{2}$"}.
