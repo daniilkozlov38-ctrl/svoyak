@@ -840,3 +840,37 @@ hr {
 .editor .matrix input:not([type]) {
   padding-inline: 1px;
 }
+
+.draftRow .thumb {
+  color: #986112;
+  background: #fff1cf;
+}
+.draftRow .meta {
+  flex-wrap: wrap;
+}
+.draftStatus {
+  color: #65708b;
+  font-size: 14px;
+  gap: 7px;
+}
+.draftStatus .saved {
+  color: #19745a;
+}
+.draftStatus .failed {
+  color: #ad3232;
+}
+.editorHeader {
+  flex-wrap: wrap;
+  padding-block: 14px;
+}
+@media (max-width: 700px) {
+  .editorHeader .draftStatus {
+    order: 3;
+    width: 100%;
+    justify-content: center;
+  }
+  .editorHeader button {
+    font-size: 14px;
+    padding: 8px;
+  }
+}

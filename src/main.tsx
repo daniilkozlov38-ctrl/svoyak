@@ -15,10 +15,21 @@ import {
   ArrowLeft,
   ChevronRight,
   UsersRound,
+  FilePenLine,
 } from "lucide-react";
 import { Board, Host, Logo, Dot } from "./ui";
 import { Editor } from "./editor";
-import { demo, empty } from "./demo";
+import { demo } from "./demo";
+import {
+  asNewGame,
+  begin,
+  complete,
+  draftTitle,
+  library,
+  type Game,
+  type Draft,
+} from "./drafts";
+import { commitDraft, readDrafts, removeDraft } from "./draftStorage";
 import { type Pack, type Session, valid, start } from "./game";
 import "@fontsource-variable/manrope";
 import "katex/dist/katex.min.css";
@@ -134,7 +145,7 @@ function Join() {
     </main>
   );
 }
-function download(p: Pack) {
+function download({ localId: _id, ...p }: Game) {
   const a = document.createElement("a");
   a.href = URL.createObjectURL(
     new Blob([JSON.stringify(p, null, 2)], { type: "application/json" }),
@@ -144,15 +155,17 @@ function download(p: Pack) {
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 function Library({ hosting }: { hosting: boolean }) {
-  const [packs, list] = useState<Pack[] | null>(null),
+  const [packs, list] = useState<Game[] | null>(null),
     [game, record] = useState<Session>(),
     [config, setup] = useState<Pack>(),
-    [editing, edit] = useState<number>();
+    [editing, edit] = useState<Draft>(),
+    [drafts, setDrafts] = useState<Draft[]>([]);
   const [error, warn] = useState("");
   useEffect(() => {
-    Promise.all([get<Pack[]>("games"), get<Session>("session")])
-      .then(([a, b]) => {
-        list(a ?? [demo]);
+    Promise.all([get<Pack[]>("games"), get<Session>("session"), readDrafts()])
+      .then(([a, b, saved]) => {
+        list(library(a));
+        setDrafts(saved);
         record(b);
       })
       .catch(() =>
@@ -172,7 +185,7 @@ function Library({ hosting }: { hosting: boolean }) {
     record(s);
     store("session", s);
   }
-  function update(items: Pack[]) {
+  function update(items: Game[]) {
     list(items);
     store("games", items);
   }
@@ -191,7 +204,7 @@ function Library({ hosting }: { hosting: boolean }) {
     try {
       const p = JSON.parse(await file.text());
       if (!valid(p)) throw Error();
-      update([...packs!, p]);
+      update([...packs!, asNewGame(p)]);
     } catch {
       alert("Файл не подходит. Выберите комплект JSON в формате Свояка.");
     }
@@ -218,14 +231,22 @@ function Library({ hosting }: { hosting: boolean }) {
         />
       ) : editing !== undefined ? (
         <Editor
-          initial={packs[editing] || empty()}
-          done={(p) => {
-            const next = [...packs];
-            next[editing] = p;
-            update(next);
+          initial={editing}
+          done={async (draft) => {
+            const next = await commitDraft(draft);
+            list(next);
+            setDrafts((rows) => rows.filter((d) => d.id !== draft.id));
             back();
           }}
-          back={back}
+          back={(saved) => {
+            if (saved)
+              setDrafts((rows) =>
+                [saved, ...rows.filter((d) => d.id !== saved.id)].sort(
+                  (a, b) => b.updated - a.updated,
+                ),
+              );
+            back();
+          }}
         />
       ) : (
         <div className="wrap library">
@@ -261,7 +282,7 @@ function Library({ hosting }: { hosting: boolean }) {
                     Подготовьте вопросы, соберите команды и выведите игру на
                     большую доску.
                   </p>
-                  <button className="gold" onClick={() => edit(packs.length)}>
+                  <button className="gold" onClick={() => edit(begin())}>
                     <Plus />
                     Создать игру
                   </button>
@@ -276,6 +297,75 @@ function Library({ hosting }: { hosting: boolean }) {
               </div>
             </div>
           </section>
+          {drafts.length > 0 && (
+            <section aria-label="Черновики">
+              <div className="between title">
+                <h2>Черновики</h2>
+              </div>
+              {drafts.map((d) => {
+                const cards = d.pack.topics.flatMap((t) => t.cards);
+                const date = new Date(d.updated).toLocaleString("ru-RU", {
+                  day: "numeric",
+                  month: "short",
+                  hour: "2-digit",
+                  minute: "2-digit",
+                });
+                return (
+                  <section className="card libraryRow draftRow" key={d.id}>
+                    <div className="thumb">
+                      <FilePenLine size={26} />
+                    </div>
+                    <div className="grow">
+                      <h3>{draftTitle(d)}</h3>
+                      <div className="meta">
+                        <span>
+                          Заполнено {cards.filter(complete).length} из{" "}
+                          {cards.length}
+                        </span>
+                        <span>·</span>
+                        <time dateTime={new Date(d.updated).toISOString()}>
+                          {date}
+                        </time>
+                      </div>
+                    </div>
+                    <div className="flex controls">
+                      <button
+                        className="plain"
+                        title="Удалить черновик"
+                        aria-label="Удалить черновик"
+                        onClick={async () => {
+                          if (
+                            !confirm(
+                              "Удалить черновик «" +
+                                draftTitle(d) +
+                                "»? Готовые игры сохранятся.",
+                            )
+                          )
+                            return;
+                          try {
+                            await removeDraft(d.id);
+                            setDrafts((rows) =>
+                              rows.filter((item) => item.id !== d.id),
+                            );
+                          } catch {
+                            warn(
+                              "Не удалось удалить черновик. Попробуйте ещё раз.",
+                            );
+                          }
+                        }}
+                      >
+                        <Trash2 />
+                      </button>
+                      <button onClick={() => edit(d)}>
+                        <Pencil />
+                        Продолжить
+                      </button>
+                    </div>
+                  </section>
+                );
+              })}
+            </section>
+          )}
           <div className="between title">
             <h2>Мои игры</h2>
             <div className="flex">
@@ -293,7 +383,7 @@ function Library({ hosting }: { hosting: boolean }) {
                   }}
                 />
               </label>
-              <button className="primary" onClick={() => edit(packs.length)}>
+              <button className="primary" onClick={() => edit(begin())}>
                 <Plus />
                 Новая игра
               </button>
@@ -302,7 +392,9 @@ function Library({ hosting }: { hosting: boolean }) {
           {!packs.length && (
             <p>
               Здесь появятся сохранённые игры.{" "}
-              <button onClick={() => update([demo])}>Добавить пример</button>
+              <button onClick={() => update([asNewGame(demo)])}>
+                Добавить пример
+              </button>
             </p>
           )}
           {packs.map((p, i) => (
@@ -323,7 +415,9 @@ function Library({ hosting }: { hosting: boolean }) {
                 <button
                   className="plain"
                   title="Редактировать"
-                  onClick={() => edit(i)}
+                  onClick={() =>
+                    edit(drafts.find((d) => d.id === p.localId) ?? begin(p))
+                  }
                 >
                   <Pencil />
                 </button>
@@ -331,7 +425,10 @@ function Library({ hosting }: { hosting: boolean }) {
                   className="plain"
                   title="Сделать копию"
                   onClick={() =>
-                    update([...packs, { ...p, title: p.title + " · копия" }])
+                    update([
+                      ...packs,
+                      asNewGame({ ...p, title: p.title + " · копия" }),
+                    ])
                   }
                 >
                   <Copy />
@@ -361,8 +458,8 @@ function Library({ hosting }: { hosting: boolean }) {
             </section>
           ))}
           <p className="note">
-            Игры и последняя партия хранятся в этом браузере. Для переноса на
-            другой компьютер скачайте игру в JSON.
+            Игры, черновики и последняя партия хранятся в этом браузере. Для
+            переноса на другой компьютер скачайте игру в JSON.
           </p>
           {game?.round.final && (
             <button onClick={go}>Итоги последней игры</button>
