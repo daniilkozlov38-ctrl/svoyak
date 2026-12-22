@@ -155,14 +155,14 @@ function Join() {
     </main>
   );
 }
-function hasVideo(p: Pack) {
+function hasMedia(p: Pack) {
   return allRounds(p).some((topics) =>
-    topics.some((t) => t.cards.some((c) => !!c.video)),
+    topics.some((t) => t.cards.some((c) => !!c.video || !!c.audio)),
   );
 }
 async function download({ localId: _id, ...p }: Game) {
   try {
-    const archive = hasVideo(p);
+    const archive = hasMedia(p);
     const blob = archive
       ? await (await import("./archive")).exportZip(p)
       : new Blob([JSON.stringify(p, null, 2)], { type: "application/json" });
@@ -290,7 +290,7 @@ function Library({ hosting }: { hosting: boolean }) {
       }
     } catch {
       alert(
-        "Выберите игру Свояка в формате JSON или ZIP со всеми видеофайлами.",
+        "Выберите игру Свояка в формате JSON или ZIP со всеми аудио- и видеофайлами.",
       );
     } finally {
       packStatus("");
@@ -537,7 +537,9 @@ function Library({ hosting }: { hosting: boolean }) {
                 </button>
                 <button
                   className="plain"
-                  title={hasVideo(p) ? "Скачать ZIP с видео" : "Скачать JSON"}
+                  title={
+                    hasMedia(p) ? "Скачать ZIP с медиафайлами" : "Скачать JSON"
+                  }
                   onClick={async () => {
                     packStatus("Готовим файл игры…");
                     try {
@@ -568,8 +570,8 @@ function Library({ hosting }: { hosting: boolean }) {
           ))}
           <p className="note">
             Игры, черновики и последняя партия хранятся в этом браузере. Для
-            переноса скачайте игру. Комплекты с видео сохраняются в ZIP,
-            остальные в JSON.
+            переноса скачайте игру. Комплекты с аудио или видео сохраняются в
+            ZIP, остальные в JSON.
           </p>
           {game?.round.final && (
             <button onClick={go}>Итоги последней игры</button>

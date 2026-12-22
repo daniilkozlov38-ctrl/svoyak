@@ -29,7 +29,7 @@ import {
   step,
   makeCode,
 } from "./game";
-import { HostVideo, BoardVideo } from "./videos";
+import { HostClip, BoardClip } from "./videos";
 import { SpecialBoard, SpecialHost } from "./special";
 import { connect, type Link, type Packet } from "./link";
 export const colors = [
@@ -256,12 +256,7 @@ function Question({
         <div className={"time " + (low ? "low" : "")}>{clock(left)}</div>
       )}
       {data.video && (
-        <BoardVideo
-          key={data.video.id}
-          code={code}
-          video={data.video}
-          at={at}
-        />
+        <BoardClip key={data.video.id} code={code} video={data.video} at={at} />
       )}
       <div
         className="fit"
@@ -570,12 +565,12 @@ export function Host({
             </div>
             <div className="prompt">
               <Rich value={c.q} image={c.qi} />
-              {c.video && r.playback && (
-                <HostVideo
+              {(c.audio || c.video) && r.playback && (
+                <HostClip
                   key={r.playback.id}
                   code={g.code}
                   state={r.playback}
-                  file={c.video}
+                  file={c.audio ?? c.video!}
                   act={doIt}
                 />
               )}

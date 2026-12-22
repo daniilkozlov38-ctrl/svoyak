@@ -1,4 +1,5 @@
 // Optional standalone classroom relay. Serve only dist; never expose source files.
+import { validMetadata } from "./src/media.ts";
 import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
 import { networkInterfaces } from "node:os";
@@ -38,11 +39,8 @@ const server = createServer(async (req, res) => {
       if (req.method === "POST") {
         if (
           !localHost ||
-          !["video/mp4", "video/webm"].includes(video.type) ||
+          !validMetadata(video) ||
           req.headers["content-type"] !== video.type ||
-          !Number.isSafeInteger(video.size) ||
-          video.size < 1 ||
-          video.size > 100 * 1024 * 1024 ||
           Number(req.headers["content-length"]) !== video.size
         )
           return end(403);

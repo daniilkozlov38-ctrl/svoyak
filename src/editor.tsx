@@ -28,7 +28,7 @@ import {
   type Card,
 } from "./game";
 import { blank } from "./demo";
-import { VideoInput, readClip } from "./videos";
+import { MediaInput, readClip } from "./videos";
 import { Rich } from "./ui";
 export function Editor({
   initial,
@@ -126,7 +126,7 @@ export function Editor({
           prices[col] +
           " баллов из раунда " +
           (roundIndex + 1) +
-          "? Вместе с ним удалятся ответ, решение, рисунки и настройки этой ячейки.",
+          "? Вместе с ним удалятся ответ, решение, рисунки, медиафайлы и настройки этой ячейки.",
       )
     )
       return;
@@ -141,17 +141,19 @@ export function Editor({
     });
     remember(undefined);
   }
-  async function attachVideo(file: File) {
+  async function attachClip(file: File, kind: "audio" | "video") {
     setUploads((n) => n + 1);
     try {
-      const video = await readClip(file);
+      const clip = await readClip(file, kind);
       set((old) => {
         const next = structuredClone(old);
-        topicsAt(next, roundIndex)[row].cards[col].video = video;
+        const target = topicsAt(next, roundIndex)[row].cards[col];
+        target.video = kind === "video" ? clip : undefined;
+        target.audio = kind === "audio" ? clip : undefined;
         return next;
       });
     } catch (e) {
-      alert(e instanceof Error ? e.message : "Не удалось загрузить видео.");
+      alert(e instanceof Error ? e.message : "Не удалось загрузить файл.");
     } finally {
       setUploads((n) => n - 1);
     }
@@ -551,11 +553,13 @@ export function Editor({
             )}
             {!card.removed && !card.modifier && (
               <>
-                <VideoInput
-                  video={card.video}
+                <MediaInput
+                  file={card.audio ?? card.video}
                   busy={!!uploads}
-                  upload={attachVideo}
-                  remove={() => changeCard({ video: undefined })}
+                  upload={attachClip}
+                  remove={() =>
+                    changeCard({ video: undefined, audio: undefined })
+                  }
                 />
                 <p className="note">
                   Для формул используйте $…$ или $$…$$. Например,{" "}

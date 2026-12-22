@@ -1204,3 +1204,60 @@ hr {
   background: white;
   align-self: start;
 }
+
+.clipOptions {
+  flex-wrap: wrap;
+  gap: 20px;
+}
+.videoInput audio {
+  width: 100%;
+  display: block;
+  margin: 8px 0;
+}
+.audioProgress {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  color: #34499c;
+  background: #eef1ff;
+  font-weight: 750;
+  font-variant-numeric: tabular-nums;
+  padding: 16px;
+  border-radius: 14px;
+  margin-bottom: 12px;
+}
+.audioProgress progress {
+  min-width: 0;
+  flex: 1;
+  height: 0.7em;
+  border: 0;
+  border-radius: 1em;
+  overflow: hidden;
+  background: #cfd7f5;
+  accent-color: currentColor;
+}
+.audioProgress progress::-webkit-progress-bar {
+  background: #cfd7f5;
+}
+.audioProgress progress::-webkit-progress-value {
+  background: currentColor;
+}
+.boardVideo .audioProgress {
+  width: min(80%, 920px);
+  color: #ffd464;
+  background: #111c4f;
+  gap: 1.6vw;
+  padding: clamp(12px, 3vh, 36px);
+  font-size: min(3vw, 5vh);
+}
+.boardVideo .audioProgress svg {
+  height: 1.2em;
+  width: 1.2em;
+}
+.boardVideo .audioProgress progress::-webkit-progress-bar {
+  background: #374886;
+}
+.boardVideo .audioProgress + .allowVideo {
+  position: static;
+  align-self: start;
+}

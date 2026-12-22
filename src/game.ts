@@ -1,16 +1,12 @@
+import { validClip } from "./media.ts";
 export type Modifier =
   | { kind: "gift" | "loss"; points: number }
   | { kind: "swap" }
   | { kind: "custom"; text: string; points: number };
 
-export const MAX_VIDEO = 100 * 1024 * 1024;
-export const validVideo = (v: unknown): v is Blob =>
-  v instanceof Blob &&
-  v.size > 0 &&
-  v.size <= MAX_VIDEO &&
-  (v.type === "video/mp4" || v.type === "video/webm");
 export type Card = {
   video?: Blob;
+  audio?: Blob;
   removed?: true;
   secret?: boolean;
   modifier?: Modifier;
@@ -303,7 +299,7 @@ export function step(game: Session, event: Action, now = Date.now()): Session {
     const card = cardAt(field, event.id);
     const special = card.secret || card.modifier;
     delete r.playback;
-    if (card.video && !card.modifier) {
+    if ((card.video || card.audio) && !card.modifier) {
       r.playback = {
         id: Array.from(crypto.getRandomValues(new Uint32Array(4))).join("-"),
         playing: false,
@@ -316,7 +312,7 @@ export function step(game: Session, event: Action, now = Date.now()): Session {
       current: event.id,
       left: special ? 0 : pack.duration * 1000,
       deadline:
-        !special && !card.video && pack.auto
+        !special && !r.playback && pack.auto
           ? now + pack.duration * 1000
           : null,
       reveal: 0,
@@ -359,7 +355,7 @@ export function step(game: Session, event: Action, now = Date.now()): Session {
         delete r.pausedReply;
       } else if (r.selected === null) r.deadline = now + r.left;
     }
-    // Video controls should not displace scoring actions in the undo stack.
+    // Playback controls should not displace scoring actions in the undo stack.
     return { ...game, round: r };
   }
   if (play) {
@@ -553,6 +549,7 @@ export function screen({ pack: p, teams, round: r }: Session, now: number) {
           : rule(c.modifier),
       outcome: r.outcome,
     };
+  const clip = c.audio ?? c.video;
   return {
     mode: "card" as const,
     label,
@@ -564,12 +561,13 @@ export function screen({ pack: p, teams, round: r }: Session, now: number) {
     done: r.resolved,
     text: [c.q, c.a, c.s][r.reveal],
     image: [c.qi, c.ai, c.si][r.reveal] || "",
+    // Keep the existing wire field for playback. MIME distinguishes audio and video.
     video:
-      r.reveal === 0 && c.video && r.playback
+      r.reveal === 0 && clip && r.playback
         ? {
             id: r.playback.id,
-            size: c.video.size,
-            type: c.video.type,
+            size: clip.size,
+            type: clip.type,
             position: positionAt(r.playback, now),
             playing: r.playback.playing,
           }
@@ -596,6 +594,7 @@ export function valid(p: Pack) {
     if (c.removed === true) {
       return (
         c.video === undefined &&
+        c.audio === undefined &&
         c.q === "" &&
         c.a === "" &&
         c.s === "" &&
@@ -608,10 +607,13 @@ export function valid(p: Pack) {
     }
     return (
       c.removed === undefined &&
-      (c.video === undefined || validVideo(c.video)) &&
+      (c.video === undefined || validClip("video", c.video)) &&
+      (c.audio === undefined ||
+        (c.video === undefined && validClip("audio", c.audio))) &&
       (c.secret === undefined || typeof c.secret === "boolean") &&
       (c.modifier === undefined
-        ? (text(c.q) || !!c.qi || !!c.video) && (text(c.a) || !!c.ai)
+        ? (text(c.q) || !!c.qi || !!c.video || !!c.audio) &&
+          (text(c.a) || !!c.ai)
         : validModifier(c.modifier, c.secret)) &&
       [c.q, c.a, c.s].every((v) => typeof v === "string") &&
       [c.qi, c.ai, c.si].every(img)

@@ -6,9 +6,10 @@ import {
   TextReader,
   TextWriter,
 } from "@zip.js/zip.js";
-import { MAX_VIDEO, allRounds, valid, type Pack, validVideo } from "./game.ts";
+import { allRounds, valid, type Pack } from "./game.ts";
+import { MAX_CLIP, validClip, clipType, clipExtension } from "./media.ts";
 
-// Store videos as raw files so the browser can stream the archive without Base64.
+// Store clips as raw files so the browser can stream the archive without Base64.
 export async function exportZip(pack: Pack) {
   const zip = new ZipWriter(new BlobWriter("application/zip"), {
     level: 0,
@@ -16,11 +17,10 @@ export async function exportZip(pack: Pack) {
   });
   const files = new Map<string, Blob>();
   const json = JSON.stringify(pack, (key, value) => {
-    if (key !== "video" || !validVideo(value)) return value;
-    const path =
-      "video/" +
-      (files.size + 1) +
-      (value.type === "video/mp4" ? ".mp4" : ".webm");
+    if ((key !== "video" && key !== "audio") || value === undefined)
+      return value;
+    if (!validClip(key, value)) throw Error("Invalid clip");
+    const path = key + "/" + (files.size + 1) + "." + clipExtension(value.type);
     files.set(path, value);
     return path;
   });
@@ -57,24 +57,28 @@ export async function importZip(file: Blob): Promise<Pack> {
     for (const topics of allRounds(pack))
       for (const topic of topics)
         for (const card of topic.cards) {
-          if (card.video === undefined) continue;
-          const path: unknown = card.video;
+          if (card.audio !== undefined && card.video !== undefined)
+            throw Error("Multiple clips on one card");
+          const kind = card.audio !== undefined ? "audio" : "video";
+          const path: unknown = card[kind];
+          if (path === undefined) continue;
           if (
             typeof path !== "string" ||
-            !/^video\/[1-9]\d*\.(mp4|webm)$/.test(path)
+            !path.startsWith(kind + "/") ||
+            !/^(audio|video)\/[1-9]\d*\.[a-z0-9]+$/.test(path)
           )
-            throw Error("Invalid video reference");
-          const entry = files.get(path);
+            throw Error("Invalid media reference");
+          const mime = clipType(kind, path),
+            entry = files.get(path);
           if (
+            !mime ||
             !entry ||
             entry.directory ||
             !entry.uncompressedSize ||
-            entry.uncompressedSize > MAX_VIDEO
+            entry.uncompressedSize > MAX_CLIP
           )
-            throw Error("Missing video");
-          card.video = await entry.getData(
-            new BlobWriter(path.endsWith(".mp4") ? "video/mp4" : "video/webm"),
-          );
+            throw Error("Invalid media entry");
+          card[kind] = await entry.getData(new BlobWriter(mime));
           files.delete(path);
         }
     if (files.size || !valid(pack)) throw Error("Invalid game");

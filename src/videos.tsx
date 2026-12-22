@@ -1,34 +1,54 @@
 import { useEffect, useRef, useState } from "react";
-import { Video, Play, Pause, RotateCcw, Volume2, VolumeX } from "lucide-react";
-import { MAX_VIDEO, type Action, type Round } from "./game";
+import {
+  Music,
+  Video,
+  Play,
+  Pause,
+  RotateCcw,
+  Volume2,
+  VolumeX,
+} from "lucide-react";
+import { MAX_CLIP, formats, clipExtension, clipType, type Kind } from "./media";
+import { clock, type Action, type Round } from "./game";
 import { sendClip, receiveClip, type VideoFrame } from "./transfer";
 
-const formats = "video/mp4,video/webm,.mp4,.webm";
-export async function readClip(file: File) {
-  if (file.size === 0 || file.size > MAX_VIDEO)
-    throw Error("Выберите непустое видео до 100 МБ.");
-  const type = /\.mp4$/i.test(file.name)
-    ? "video/mp4"
-    : /\.webm$/i.test(file.name)
-      ? "video/webm"
-      : file.type;
-  if (!["video/mp4", "video/webm"].includes(type))
-    throw Error("Нужен файл MP4 или WebM.");
+function accept(kind: Kind) {
+  return [
+    ...Object.keys(formats[kind]).map((k) => "." + k),
+    ...Object.values(formats[kind]),
+  ].join(",");
+}
+export async function readClip(file: File, kind: Kind) {
+  if (file.size === 0 || file.size > MAX_CLIP)
+    throw Error("Выберите непустой файл до 100 МБ.");
+  const type = clipType(kind, file.name);
+  if (!type)
+    throw Error(
+      kind === "audio"
+        ? "Нужна запись MP3, WAV, M4A или OGG."
+        : "Нужен файл MP4 или WebM.",
+    );
   const blob = new Blob([await file.arrayBuffer()], { type });
-  const el = document.createElement("video"),
+  const el = document.createElement(kind),
     url = URL.createObjectURL(blob);
   try {
     await new Promise<void>((ok, reject) => {
       const fail = () =>
         reject(
           Error(
-            "Браузер не смог открыть видео. Попробуйте MP4 с кодеком H.264 или WebM.",
+            kind === "audio"
+              ? "Не удалось воспроизвести запись. Проверьте файл или попробуйте MP3."
+              : "Браузер не смог открыть видео. Попробуйте MP4 с кодеком H.264 или WebM.",
           ),
         );
       const timer = setTimeout(fail, 15000);
       el.onloadeddata = () => {
         clearTimeout(timer);
-        if (el.videoWidth && Number.isFinite(el.duration) && el.duration > 0)
+        if (
+          (!(el instanceof HTMLVideoElement) || el.videoWidth > 0) &&
+          Number.isFinite(el.duration) &&
+          el.duration > 0
+        )
           ok();
         else fail();
       };
@@ -62,56 +82,73 @@ function useFileUrl(file?: Blob) {
   return url;
 }
 
-export function VideoInput({
-  video,
+export function MediaInput({
+  file,
   busy,
   upload,
   remove,
 }: {
-  video?: Blob;
+  file?: Blob;
   busy: boolean;
-  upload: (file: File) => void;
+  upload: (file: File, kind: Kind) => void;
   remove: () => void;
 }) {
-  const url = useFileUrl(video);
+  const url = useFileUrl(file);
+  const audio = file?.type.startsWith("audio/");
+  const Tag = audio ? "audio" : "video";
+  function picker(kind: Kind) {
+    return (
+      <label className="link" key={kind}>
+        {kind === "audio" ? <Music /> : <Video />}
+        {(file ? "Заменить " : "Добавить ") +
+          (kind === "audio" ? "аудио" : "видео")}
+        <input
+          hidden
+          type="file"
+          accept={accept(kind)}
+          disabled={busy}
+          onChange={(e) => {
+            const f = e.target.files?.[0];
+            e.target.value = "";
+            if (f) upload(f, kind);
+          }}
+        />
+      </label>
+    );
+  }
   return (
     <section className="videoInput">
       <div className="between">
-        <label className="link">
-          <Video />
-          {video ? "Заменить видео" : "Добавить видео"}
-          <input
-            hidden
-            type="file"
-            accept={formats}
-            disabled={busy}
-            onChange={(e) => {
-              const file = e.target.files?.[0];
-              e.target.value = "";
-              if (file) upload(file);
-            }}
-          />
-        </label>
-        {video ? (
+        {file ? (
+          picker(Tag)
+        ) : (
+          <div className="flex clipOptions">
+            {picker("video")}
+            {picker("audio")}
+          </div>
+        )}
+        {file ? (
           <button className="plain" disabled={busy} onClick={remove}>
-            Убрать видео
+            Убрать {audio ? "аудио" : "видео"}
           </button>
         ) : (
-          <small>MP4, WebM · до 100 МБ</small>
+          <small>Один файл до 100 МБ</small>
         )}
       </div>
-      {video && (
+      {!file ? (
+        <small>Аудио — MP3, WAV, M4A, OGG. Видео — MP4, WebM.</small>
+      ) : (
         <>
-          <video
+          <Tag
             src={url}
             controls
             playsInline
             preload="metadata"
-            aria-label="Предпросмотр видео"
+            aria-label={audio ? "Прослушать аудио" : "Предпросмотр видео"}
           />
           <small>
-            {video.type === "video/mp4" ? "MP4" : "WebM"} ·{" "}
-            {(video.size / 1048576).toFixed(1)} МБ · Игра скачивается в ZIP
+            {clipExtension(file.type)?.toUpperCase()} ·{" "}
+            {(file.size / 1048576).toFixed(1)} МБ · Игра скачивается в ZIP
           </small>
         </>
       )}
@@ -119,8 +156,48 @@ export function VideoInput({
   );
 }
 
+// Use a display-only timeline on the board. Playback commands belong to the host.
+function AudioProgress({
+  element,
+}: {
+  element: { current: HTMLMediaElement | null };
+}) {
+  const [time, set] = useState({ at: 0, total: 0 });
+  useEffect(() => {
+    const v = element.current;
+    if (!v) return;
+    const sync = () =>
+      set({
+        at: v.currentTime,
+        total: Number.isFinite(v.duration) ? v.duration : 0,
+      });
+    sync();
+    const events = [
+      "loadedmetadata",
+      "durationchange",
+      "timeupdate",
+      "seeked",
+      "ended",
+    ];
+    events.forEach((name) => v.addEventListener(name, sync));
+    return () => events.forEach((name) => v.removeEventListener(name, sync));
+  }, [element]);
+  return (
+    <div className="audioProgress">
+      <Music aria-hidden="true" />
+      <span>{clock(Math.floor(time.at) * 1000)}</span>
+      <progress
+        aria-label="Воспроизведение аудио"
+        max={time.total || 1}
+        value={time.at}
+      />
+      <span>{clock(Math.round(time.total) * 1000)}</span>
+    </div>
+  );
+}
+
 type Playback = NonNullable<Round["playback"]>;
-export function HostVideo({
+export function HostClip({
   file,
   code,
   state,
@@ -132,7 +209,9 @@ export function HostVideo({
   act: (a: Action) => void;
 }) {
   const url = useFileUrl(file);
-  const el = useRef<HTMLVideoElement>(null);
+  const audio = file.type.startsWith("audio/"),
+    Tag = audio ? "audio" : "video";
+  const el = useRef<HTMLMediaElement | null>(null);
   const [sound, setSound] = useState(false),
     [error, warn] = useState(false);
   const [counts, report] = useState([0, 0]);
@@ -168,9 +247,11 @@ export function HostVideo({
   }, [state, url]);
   return (
     <section className="hostVideo">
-      <video
+      <Tag
         src={url}
-        ref={el}
+        ref={(node) => {
+          el.current = node;
+        }}
         muted={!sound}
         playsInline
         preload="auto"
@@ -179,6 +260,7 @@ export function HostVideo({
           if (state.playing) command("ended");
         }}
       />
+      {audio && <AudioProgress element={el} />}
       <div className="flex videoButtons">
         <button
           className="primary"
@@ -191,7 +273,7 @@ export function HostVideo({
           {state.playing ? (
             <>
               <Pause />
-              Пауза видео
+              {audio ? "Пауза аудио" : "Пауза видео"}
             </>
           ) : (
             <>
@@ -210,23 +292,32 @@ export function HostVideo({
           onClick={() => setSound(!sound)}
         >
           {sound ? <Volume2 /> : <VolumeX />}
+          {audio &&
+            (sound ? "Выключить звук на пульте" : "Включить звук на пульте")}
         </button>
       </div>
       <p role="status" className="note">
         {error
-          ? "Видео не воспроизводится в этом браузере."
+          ? (audio ? "Аудио" : "Видео") + " не воспроизводится в этом браузере."
           : counts[1]
             ? document.querySelector("meta[name=local-relay]")
               ? "Завершено загрузок на досках — " + counts[0]
-              : "Видео получено на досках — " + counts[0] + " из " + counts[1]
+              : (audio ? "Аудио" : "Видео") +
+                " получено на досках — " +
+                counts[0] +
+                " из " +
+                counts[1]
             : "Ждём подтверждения от досок…"}
-        {state.waiting && " Таймер запустится после просмотра."}
+        {state.waiting &&
+          (audio
+            ? " Таймер запустится после прослушивания."
+            : " Таймер запустится после просмотра.")}
       </p>
     </section>
   );
 }
 
-export function BoardVideo({
+export function BoardClip({
   code,
   video,
   at,
@@ -235,6 +326,8 @@ export function BoardVideo({
   video: VideoFrame;
   at: number;
 }) {
+  const audio = video.type.startsWith("audio/"),
+    Tag = audio ? "audio" : "video";
   const [file, setFile] = useState<Blob>(),
     [pct, progress] = useState(0),
     [failed, fail] = useState(false),
@@ -242,7 +335,7 @@ export function BoardVideo({
   const [localFile, setLocalFile] = useState<Blob>();
   const [blocked, block] = useState(false),
     [muted, mute] = useState(false);
-  const el = useRef<HTMLVideoElement>(null);
+  const el = useRef<HTMLMediaElement | null>(null);
   const url = useFileUrl(localFile ?? file);
   useEffect(() => {
     if (localFile) return;
@@ -260,7 +353,7 @@ export function BoardVideo({
   }, [code, video.id, retry, localFile]);
   async function loadLocal(source: File) {
     try {
-      const clip = await readClip(source);
+      const clip = await readClip(source, Tag);
       if (clip.size !== video.size || clip.type !== video.type)
         throw Error(
           "Размер или формат не совпадает. Выберите тот же файл, что у ведущего.",
@@ -306,7 +399,7 @@ export function BoardVideo({
     <div className="boardVideo">
       {failed ? (
         <div>
-          Видео недоступно. Проверьте сеть и формат файла.
+          {audio ? "Аудио" : "Видео"} недоступно. Проверьте сеть и формат файла.
           <br />
           <button
             onClick={() => {
@@ -318,17 +411,22 @@ export function BoardVideo({
           </button>
         </div>
       ) : !url ? (
-        <span>Получаем видео… {pct}%</span>
+        <span>
+          Получаем {audio ? "аудио" : "видео"}… {pct}%
+        </span>
       ) : (
         <>
-          <video
-            ref={el}
+          <Tag
+            ref={(node) => {
+              el.current = node;
+            }}
             src={url}
             playsInline
             muted={muted}
             preload="auto"
             onError={() => fail(true)}
           />
+          {audio && <AudioProgress element={el} />}
           {blocked && (
             <button
               className="gold allowVideo"
@@ -341,7 +439,7 @@ export function BoardVideo({
               }}
             >
               <Play />
-              Включить видео на доске
+              {audio ? "Включить аудио на доске" : "Включить видео на доске"}
             </button>
           )}
           <button
@@ -360,7 +458,7 @@ export function BoardVideo({
           <input
             hidden
             type="file"
-            accept={formats}
+            accept={accept(Tag)}
             onChange={(e) => {
               const f = e.target.files?.[0];
               e.target.value = "";

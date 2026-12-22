@@ -1,4 +1,5 @@
-import { MAX_VIDEO, type Screen } from "./game";
+import type { Screen } from "./game";
+import { validMetadata } from "./media";
 export type VideoFrame = NonNullable<
   Extract<Screen, { mode: "card" }>["video"]
 >;
@@ -106,12 +107,7 @@ export function sendClip(
 }
 
 export function receiveClip(code: string, video: VideoFrame, r: Receiver) {
-  if (
-    !Number.isSafeInteger(video.size) ||
-    video.size < 1 ||
-    video.size > MAX_VIDEO ||
-    !["video/mp4", "video/webm"].includes(video.type)
-  ) {
+  if (!validMetadata(video)) {
     r.error();
     return () => {};
   }
@@ -144,7 +140,8 @@ export function receiveClip(code: string, video: VideoFrame, r: Receiver) {
       if (
         data?.to !== token ||
         !(data.file instanceof Blob) ||
-        data.file.size !== video.size
+        data.file.size !== video.size ||
+        data.file.type !== video.type
       )
         return;
       clearTimeout(timer);
