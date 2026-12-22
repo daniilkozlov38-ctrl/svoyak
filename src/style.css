@@ -886,3 +886,132 @@ hr {
     padding: 8px;
   }
 }
+
+.cellSettings {
+  background: #f1f4ff;
+  border-radius: 14px;
+  padding: 16px;
+  margin-top: 16px;
+  display: grid;
+  gap: 12px;
+}
+.cellSettings label {
+  font-size: 15px;
+  font-weight: 720;
+  min-width: 0;
+}
+.cellSettings select,
+.cellSettings input[type="number"] {
+  font: inherit;
+  color: inherit;
+  padding: 10px;
+  width: 100%;
+  border-radius: 10px;
+  border: 1px solid #cfd6ed;
+  background: white;
+  margin-top: 6px;
+}
+.cellSettings p {
+  margin: 0;
+}
+.cellSettings .previewRule {
+  font-weight: 650;
+  color: var(--ink);
+  padding-top: 12px;
+  border-top: 1px solid #d5ddf9;
+}
+.editTile {
+  gap: 3px;
+}
+.matrix .editTile svg {
+  width: 17px;
+}
+.editTile.incomplete {
+  box-shadow: inset 0 -4px 0 #f99f28;
+}
+.editor .card {
+  min-width: 0;
+}
+.specialHost .card:first-child {
+  background: linear-gradient(130deg, #142650, #1e418d);
+  color: white;
+  padding: 32px;
+}
+.specialHost .card:first-child .flex,
+.specialHost [role="status"] {
+  color: var(--gold);
+}
+.specialHost h2 {
+  margin-top: 24px;
+}
+.specialHost .wide {
+  margin-top: 12px;
+}
+.specialHost .tally {
+  padding: 14px 0;
+  border-bottom: 1px solid var(--line);
+}
+.specialHost span,
+.specialHost .prompt {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.specialHost b {
+  white-space: nowrap;
+}
+.specialBoard {
+  background:
+    radial-gradient(ellipse at top, #3e3887, transparent 71%), #191e54;
+  display: flex;
+  align-items: center;
+  text-align: center;
+  flex-direction: column;
+  gap: 2.8vh;
+  border-radius: 2vw;
+  padding: 5vh 4vw;
+  height: 100%;
+  font-size: min(1vw, 1.7vh);
+  overflow: auto;
+  overflow-wrap: anywhere;
+  animation: enter 0.25s ease-out;
+}
+.specialBoard.passing {
+  background:
+    radial-gradient(ellipse at top, #126659, transparent 75%), #072e40;
+}
+.specialBoard > * {
+  max-width: 100%;
+  flex-shrink: 0;
+}
+.specialBoard > svg {
+  margin-top: auto;
+  width: 8vh;
+  height: 8vh;
+  color: var(--gold);
+}
+.specialBoard h1 {
+  margin: 0;
+  font-size: 6em;
+  color: var(--gold);
+}
+.specialBoard > :last-child {
+  margin-bottom: auto;
+}
+.specialActor {
+  font-size: 3em;
+  font-weight: 760;
+}
+.specialRule {
+  font-size: 3.55em;
+  font-weight: 700;
+  text-wrap: balance;
+  white-space: pre-wrap;
+  line-height: 1.28;
+}
+.specialResult {
+  font-size: 3.2em;
+  padding: 1.5vh 3vw;
+  background: #ffffff1a;
+  border-radius: 1vw;
+  color: var(--gold);
+}

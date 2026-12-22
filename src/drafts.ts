@@ -1,4 +1,4 @@
-import type { Pack, Card } from "./game";
+import { validModifier, type Pack, type Card } from "./game.ts";
 import { demo, empty } from "./demo.ts";
 
 export type Game = Pack & { localId: string };
@@ -46,6 +46,7 @@ export function finish(items: Game[], draft: Draft) {
 }
 
 export function complete(card: Card) {
+  if (card.modifier) return validModifier(card.modifier, card.secret);
   return Boolean((card.q.trim() || card.qi) && (card.a.trim() || card.ai));
 }
 

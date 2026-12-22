@@ -1,7 +1,16 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { type Draft, complete } from "./drafts";
 import { saveDraft } from "./draftStorage";
-import { ArrowLeft, Check, Plus, Trash2, ImagePlus } from "lucide-react";
+import { CellSettings } from "./special";
+import {
+  ArrowLeft,
+  Check,
+  Plus,
+  Trash2,
+  ImagePlus,
+  LockKeyhole,
+  Sparkles,
+} from "lucide-react";
 import { valid, type Pack, type Card } from "./game";
 import { blank } from "./demo";
 import { Rich } from "./ui";
@@ -95,7 +104,7 @@ export function Editor({
   async function submit() {
     if (!valid(p))
       return alert(
-        "Проверьте название, время (1–3600 секунд), цены (1–100 000), темы и все условия с ответами. Решение можно оставить пустым.",
+        "Проверьте название, время (1–3600 секунд), цены (1–100 000) и темы. В каждой ячейке заполните вопрос с ответом или настройки модификатора.",
       );
     setFinishing(true);
     try {
@@ -226,13 +235,32 @@ export function Editor({
                   {t.cards.map((item, i) => (
                     <button
                       key={i}
-                      className={row === j && col === i ? "primary" : ""}
+                      title={[
+                        t.name,
+                        p.prices[i],
+                        item.secret ? "Секрет" : "",
+                        item.modifier ? "Модификатор" : "",
+                        complete(item) ? "" : "Не заполнено",
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")}
+                      className={
+                        "editTile " +
+                        (row === j && col === i ? "primary " : "") +
+                        (!complete(item) && (item.modifier || item.secret)
+                          ? "incomplete"
+                          : "")
+                      }
                       onClick={() => {
                         r(j);
                         c(i);
                       }}
                     >
-                      {complete(item) ? <Check /> : p.prices[i]}
+                      {item.secret && <LockKeyhole />}
+                      {item.modifier && <Sparkles />}
+                      {!item.secret &&
+                        !item.modifier &&
+                        (complete(item) ? <Check /> : p.prices[i])}
                     </button>
                   ))}
                   <button
@@ -291,53 +319,59 @@ export function Editor({
               </button>
             </div>
             <p className="note">
-              Выберите ячейку, чтобы изменить вопрос. Галочкой отмечены
-              заполненные ячейки.
+              <Check size={16} /> Вопрос заполнен　
+              <LockKeyhole size={16} /> Секрет　
+              <Sparkles size={16} /> Модификатор
             </p>
           </section>
           <section className="card">
             <h3>
               {p.topics[row].name || "Тема " + (row + 1)} · {p.prices[col]}
             </h3>
-            <p className="note">
-              Для формул используйте $…$ или $$…$$. Например, {"$\\frac{1}{2}$"}
-              .
-            </p>
-            {(["q", "a", "s"] as const).map((k, i) => {
-              const img = (k + "i") as "qi" | "ai" | "si";
-              return (
-                <div key={k} className="entry">
-                  <div className="between">
-                    <b>{["Условие", "Ответ", "Решение"][i]}</b>
-                    <label className="link">
-                      <ImagePlus /> Рисунок
-                      <input
-                        hidden
-                        type="file"
-                        accept="image/png,image/webp,image/jpeg"
-                        onChange={(e) => {
-                          const f = e.target.files?.[0];
-                          if (f) void upload(f, img);
-                          e.target.value = "";
-                        }}
+            <CellSettings card={card} change={changeCard} />
+            {!card.modifier && (
+              <>
+                <p className="note">
+                  Для формул используйте $…$ или $$…$$. Например,{" "}
+                  {"$\\frac{1}{2}$"}.
+                </p>
+                {(["q", "a", "s"] as const).map((k, i) => {
+                  const img = (k + "i") as "qi" | "ai" | "si";
+                  return (
+                    <div key={k} className="entry">
+                      <div className="between">
+                        <b>{["Условие", "Ответ", "Решение"][i]}</b>
+                        <label className="link">
+                          <ImagePlus /> Рисунок
+                          <input
+                            hidden
+                            type="file"
+                            accept="image/png,image/webp,image/jpeg"
+                            onChange={(e) => {
+                              const f = e.target.files?.[0];
+                              if (f) void upload(f, img);
+                              e.target.value = "";
+                            }}
+                          />
+                        </label>
+                      </div>
+                      <textarea
+                        aria-label={["Условие", "Ответ", "Решение"][i]}
+                        rows={i === 1 ? 2 : 4}
+                        value={card[k]}
+                        onChange={(e) => changeCard({ [k]: e.target.value })}
                       />
-                    </label>
-                  </div>
-                  <textarea
-                    aria-label={["Условие", "Ответ", "Решение"][i]}
-                    rows={i === 1 ? 2 : 4}
-                    value={card[k]}
-                    onChange={(e) => changeCard({ [k]: e.target.value })}
-                  />
-                  <Rich value={card[k]} image={card[img]} />
-                  {card[img] && (
-                    <button onClick={() => changeCard({ [img]: "" })}>
-                      Убрать рисунок
-                    </button>
-                  )}
-                </div>
-              );
-            })}
+                      <Rich value={card[k]} image={card[img]} />
+                      {card[img] && (
+                        <button onClick={() => changeCard({ [img]: "" })}>
+                          Убрать рисунок
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+              </>
+            )}
           </section>
         </div>
       </div>

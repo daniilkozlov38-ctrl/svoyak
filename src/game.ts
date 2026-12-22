@@ -1,4 +1,11 @@
+export type Modifier =
+  | { kind: "gift" | "loss"; points: number }
+  | { kind: "swap" }
+  | { kind: "custom"; text: string; points: number };
+
 export type Card = {
+  secret?: boolean;
+  modifier?: Modifier;
   q: string;
   a: string;
   s: string;
@@ -24,6 +31,8 @@ export type Round = {
   selected: number | null;
   replyUntil?: number;
   timedOut?: number;
+  recipient?: number;
+  outcome?: string;
   rejected: number[];
   left: number;
   deadline: number | null;
@@ -39,7 +48,9 @@ export type Session = {
   undo: (Round & { replyLeft?: number })[];
 };
 export type Action =
-  | { type: "open" | "pick"; id: number }
+  | { type: "open" | "pick" | "pass"; id: number }
+  | { type: "apply"; id?: number }
+  | { type: "decline" }
   | { type: "edit"; id: number; score: number }
   | {
       type:
@@ -92,8 +103,50 @@ export const clock = (ms: number) =>
 export function cardAt(p: Pack, id: number) {
   const topic = p.topics[Math.floor(id / p.prices.length)];
   const i = id % p.prices.length;
-  return { name: topic.name, price: p.prices[i], ...topic.cards[i] };
+  return { ...topic.cards[i], name: topic.name, price: p.prices[i] };
 }
+export function validModifier(m: Modifier, secret = false) {
+  if (!m || typeof m !== "object") return false;
+  if (m.kind === "swap") return secret;
+  if (!Number.isSafeInteger(m.points) || Math.abs(m.points) > 100000)
+    return false;
+  if (m.kind === "custom")
+    return (
+      typeof m.text === "string" && !!m.text.trim() && m.text.length <= 350
+    );
+  return (m.kind === "gift" || m.kind === "loss") && m.points > 0;
+}
+function formatPoints(n: number) {
+  const form = new Intl.PluralRules("ru").select(n);
+  return n + (form === "one" ? " балл" : form === "few" ? " балла" : " баллов");
+}
+export function rule(m: Modifier) {
+  switch (m.kind) {
+    case "gift":
+      return (
+        "Решите, получит ли команда справа от вас " +
+        formatPoints(m.points) +
+        " в подарок."
+      );
+    case "loss":
+      return (
+        "Команда, которая сидит дальше всех от ведущего, теряет " +
+        formatPoints(m.points) +
+        "."
+      );
+    case "swap":
+      return "Обменяйтесь очками с командой, которая передала вам вопрос.";
+    case "custom":
+      return m.text;
+  }
+}
+export function delta(m: Modifier) {
+  return m.kind === "swap" ? 0 : m.kind === "loss" ? -m.points : m.points;
+}
+export function signed(points: number) {
+  return (points > 0 ? "+" : "−") + Math.abs(points);
+}
+
 export function step(game: Session, event: Action, now = Date.now()): Session {
   const { pack, round: prev, teams, undo } = game;
   // Check the deadline here too, in case a late click beats the browser timer.
@@ -160,10 +213,14 @@ export function step(game: Session, event: Action, now = Date.now()): Session {
     )
       return game;
     delete r.timedOut;
+    delete r.recipient;
+    delete r.outcome;
+    const card = cardAt(pack, event.id);
+    const special = card.secret || card.modifier;
     Object.assign(r, {
       current: event.id,
-      left: pack.duration * 1000,
-      deadline: pack.auto ? now + pack.duration * 1000 : null,
+      left: special ? 0 : pack.duration * 1000,
+      deadline: !special && pack.auto ? now + pack.duration * 1000 : null,
       reveal: 0,
       rejected: [],
       selected: null,
@@ -171,7 +228,63 @@ export function step(game: Session, event: Action, now = Date.now()): Session {
     });
     return save();
   }
-  const price = cardAt(pack, r.current).price;
+  const { price, secret, modifier } = cardAt(pack, r.current);
+  const isTeam = (id: number) =>
+    Number.isInteger(id) && id >= 0 && id < teams.length;
+  if (secret && r.recipient === undefined) {
+    if (event.type !== "pass" || !isTeam(event.id) || event.id === r.turn)
+      return game;
+    r.recipient = event.id;
+    if (!modifier) {
+      r.selected = event.id;
+      r.replyUntil = now + ANSWER_SECONDS * 1000;
+    }
+    return save();
+  }
+  if (modifier && !r.resolved) {
+    const actor = r.recipient ?? r.turn;
+    if (event.type === "decline" && modifier.kind === "gift") {
+      r.outcome = "Бонус не выдан";
+    } else if (event.type === "apply") {
+      const points = delta(modifier);
+      if (modifier.kind === "swap") {
+        if (actor === r.turn) return game;
+        [r.scores[actor], r.scores[r.turn]] = [
+          r.scores[r.turn],
+          r.scores[actor],
+        ];
+        r.outcome =
+          teams[r.turn] +
+          " · " +
+          r.scores[r.turn] +
+          "   /   " +
+          teams[actor] +
+          " · " +
+          r.scores[actor];
+      } else if (points) {
+        const id = event.id;
+        if (
+          id === undefined ||
+          !isTeam(id) ||
+          (modifier.kind === "gift" && id === actor)
+        )
+          return game;
+        r.scores[id] += points;
+        r.outcome = teams[id] + " · " + signed(points);
+      } else r.outcome = "Выполнено";
+    } else return game;
+    r.resolved = true;
+    return save();
+  }
+  if (modifier && event.type !== "close") return game;
+  if (
+    secret &&
+    !r.resolved &&
+    event.type !== "right" &&
+    event.type !== "wrong" &&
+    event.type !== "timeout"
+  )
+    return game;
   const clearPick = () => {
     r.selected = null;
     delete r.replyUntil;
@@ -202,7 +315,7 @@ export function step(game: Session, event: Action, now = Date.now()): Session {
       if (overdue) r.timedOut = id;
       if (pack.penalty) r.scores[id] -= price;
       r.rejected.push(id);
-      if (r.rejected.length === teams.length) r.resolved = true;
+      if (secret || r.rejected.length === teams.length) r.resolved = true;
       // A suspended tab may wake after the answer timer has already expired.
       else r.deadline = (overdue ? prev.replyUntil! : now) + r.left;
     } else if (event.type !== "cancel") return game;
@@ -244,6 +357,28 @@ export function screen({ pack: p, teams, round: r }: Session, now: number) {
       used: r.used,
     };
   const c = cardAt(p, r.current);
+  // Until the team is chosen, even the type of the hidden content stays local.
+  if (c.secret && r.recipient === undefined)
+    return {
+      mode: "special" as const,
+      passing: true,
+      title: "Вопрос с секретом",
+      actor: teams[r.turn],
+      text: "Передайте вопрос другой команде. Отказаться от него нельзя.",
+      outcome: undefined,
+    };
+  if (c.modifier)
+    return {
+      mode: "special" as const,
+      passing: false,
+      title: "Модификатор",
+      actor:
+        r.recipient === undefined
+          ? teams[r.turn]
+          : teams[r.turn] + " → " + teams[r.recipient],
+      text: rule(c.modifier),
+      outcome: r.outcome,
+    };
   return {
     mode: "card" as const,
     topic: c.name,
@@ -290,8 +425,10 @@ export function valid(p: Pack) {
         t.cards.every(
           (c: Card) =>
             c &&
-            (text(c.q) || !!c.qi) &&
-            (text(c.a) || !!c.ai) &&
+            (c.secret === undefined || typeof c.secret === "boolean") &&
+            (c.modifier === undefined
+              ? (text(c.q) || !!c.qi) && (text(c.a) || !!c.ai)
+              : validModifier(c.modifier, c.secret)) &&
             [c.q, c.a, c.s].every((v) => typeof v === "string") &&
             [c.qi, c.ai, c.si].every(img),
         ),

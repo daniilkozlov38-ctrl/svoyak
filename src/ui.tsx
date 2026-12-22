@@ -19,6 +19,7 @@ import {
   type Action,
   type Session,
   type Screen,
+  screen,
   cardAt,
   clock,
   remaining,
@@ -26,6 +27,7 @@ import {
   step,
   makeCode,
 } from "./game";
+import { SpecialBoard, SpecialHost } from "./special";
 import { connect, type Link, type Packet } from "./link";
 export const colors = [
   "#ff765f",
@@ -272,6 +274,8 @@ export function Board({ code }: { code: string }) {
         </div>
       ) : d.mode === "final" ? (
         <Final {...d} />
+      ) : d.mode === "special" ? (
+        <SpecialBoard data={d} />
       ) : d.mode === "card" ? (
         <Question data={d} at={p!.at} />
       ) : (
@@ -340,7 +344,11 @@ export function Host({
     link = useRef<Link | null>(null);
   const left = remaining(r, now);
   const reply = replyRemaining(r, now);
-  const expired = !!c && !left && !r.resolved;
+  const special =
+    c && (c.modifier || (c.secret && r.recipient === undefined))
+      ? screen(g, now)
+      : null;
+  const expired = !!c && !special && !c.secret && !left && !r.resolved;
   useEffect(() => {
     link.current = connect({
       code: g.code,
@@ -469,14 +477,20 @@ export function Host({
           />
           <Scores data={{ teams: g.teams, ...r }} edit={adjust} />
         </>
+      ) : special?.mode === "special" ? (
+        <SpecialHost g={g} data={special} modifier={c.modifier} act={doIt} />
       ) : (
         <div className="columns">
           <section className="card">
             <div className="between">
-              <b className={"time " + (left <= 10000 ? "low" : "")}>
-                {clock(left)}
-              </b>
-              {r.selected !== null && (
+              {c.secret ? (
+                <b>Вопрос с секретом · {g.teams[r.recipient!]}</b>
+              ) : (
+                <b className={"time " + (left <= 10000 ? "low" : "")}>
+                  {clock(left)}
+                </b>
+              )}
+              {!c.secret && r.selected !== null && (
                 <span className="flex">
                   <Pause size={18} />
                   Вопрос на паузе
@@ -584,12 +598,14 @@ export function Host({
                     Неверно {p.penalty ? "−" + c.price : ""}
                   </button>
                 </div>
-                <button
-                  className="plain"
-                  onClick={() => doIt({ type: "cancel" })}
-                >
-                  Снять выбор
-                </button>
+                {!c.secret && (
+                  <button
+                    className="plain"
+                    onClick={() => doIt({ type: "cancel" })}
+                  >
+                    Снять выбор
+                  </button>
+                )}
               </>
             )}
             {g.teams.map((team, id) => (
