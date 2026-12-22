@@ -11,14 +11,23 @@ import {
 } from "firebase/database";
 import { packet, type Options } from "./link";
 
+// Share the first sign-in if a route changes while Firebase is loading.
+let pendingLogin: ReturnType<typeof signInAnonymously> | undefined;
+async function viewerId(auth: ReturnType<typeof getAuth>) {
+  await auth.authStateReady();
+  if (auth.currentUser) return auth.currentUser.uid;
+  pendingLogin ??= signInAnonymously(auth).finally(() => {
+    pendingLogin = undefined;
+  });
+  return (await pendingLogin).user.uid;
+}
+
 // Only the current public projection is stored in the relay.
 export async function cloud({ host, code, receive, status }: Options) {
   const app =
     getApps()[0] ||
     initializeApp(JSON.parse(import.meta.env.VITE_FIREBASE_CONFIG));
-  const auth = getAuth(app);
-  await auth.authStateReady();
-  const uid = auth.currentUser?.uid || (await signInAnonymously(auth)).user.uid;
+  const uid = await viewerId(getAuth(app));
   const db = getDatabase(app);
   const room = ref(db, "rooms/" + code);
   const presence = ref(db, "presence/" + code);

@@ -21,10 +21,10 @@ export function connect(options: Options): Link {
     let active = true,
       link: Link | undefined;
     import("./firebase")
-      .then((m) => m.cloud(options))
+      .then((m) => (active ? m.cloud(options) : undefined))
       .then((v) => {
         link = v;
-        if (!active) v.stop();
+        if (!active) v?.stop();
       })
       .catch(() => options.status("Ошибка подключения Firebase"));
     return {

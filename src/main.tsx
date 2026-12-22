@@ -143,12 +143,11 @@ function download(p: Pack) {
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
-function Library() {
+function Library({ hosting }: { hosting: boolean }) {
   const [packs, list] = useState<Pack[] | null>(null),
     [game, record] = useState<Session>(),
     [config, setup] = useState<Pack>(),
-    [editing, edit] = useState<number>(),
-    [hosting, host] = useState(location.hash === "#host");
+    [editing, edit] = useState<number>();
   const [error, warn] = useState("");
   useEffect(() => {
     Promise.all([get<Pack[]>("games"), get<Session>("session")])
@@ -178,13 +177,12 @@ function Library() {
     store("games", items);
   }
   function go() {
+    setup(undefined);
     location.hash = "host";
-    host(true);
   }
   function back() {
     edit(undefined);
     setup(undefined);
-    host(false);
     location.hash = "";
   }
   if (!packs)
@@ -384,6 +382,6 @@ function App() {
   if (hash === "#join") return <Join />;
   if (/^#board\/\d{6}$/.test(hash))
     return <Board key={hash} code={hash.slice(7)} />;
-  return <Library key={hash === "#host" ? "host" : "home"} />;
+  return <Library hosting={hash === "#host"} />;
 }
 createRoot(document.getElementById("root")!).render(<App />);
