@@ -1015,3 +1015,69 @@ hr {
   border-radius: 1vw;
   color: var(--gold);
 }
+
+.roundTabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 22px;
+}
+.roundTabs small {
+  background: #e9edfa;
+  color: #425486;
+  border-radius: 6px;
+  padding: 3px 6px;
+  font-variant-numeric: tabular-nums;
+}
+.roundTabs .primary small {
+  background: #ffffff33;
+  color: white;
+}
+.roundTabs .addRound {
+  color: var(--blue);
+  border: 1px dashed #9caee5;
+}
+.roundHint {
+  font-size: 14px;
+  margin: 6px 0;
+}
+.matrix input[readonly] {
+  background: #eef1fc;
+  color: #31449d;
+  font-weight: 750;
+}
+.roundLabel {
+  display: block;
+  font-size: 15px;
+  letter-spacing: 0;
+  color: var(--blue);
+  margin-bottom: 4px;
+}
+.intermission {
+  text-align: center;
+}
+.intermission button {
+  margin: 24px auto;
+}
+
+.replyClock {
+  flex-wrap: wrap;
+  margin-top: 8px;
+}
+.pausedBadge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45em;
+  background: var(--gold);
+  color: var(--ink);
+  border-radius: 0.5em;
+  margin-left: 1em;
+  padding: 0.2em 0.6em;
+  font-size: 0.84em;
+  letter-spacing: 0.04em;
+  vertical-align: middle;
+}
+.pausedBadge svg {
+  width: 1em;
+  height: 1em;
+}

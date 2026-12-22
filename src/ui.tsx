@@ -21,6 +21,8 @@ import {
   type Screen,
   screen,
   cardAt,
+  fieldAt,
+  roundCount,
   clock,
   remaining,
   replyRemaining,
@@ -167,11 +169,19 @@ function Scores({
     </div>
   );
 }
-function Final({ teams, scores }: { teams: string[]; scores: number[] }) {
+function Final({
+  teams,
+  scores,
+  completed,
+}: {
+  teams: string[];
+  scores: number[];
+  completed?: number;
+}) {
   return (
     <div className="final">
       <Trophy size={48} />
-      <h1>Итоги игры</h1>
+      <h1>{completed ? "Итоги раунда " + completed : "Итоги игры"}</h1>
       {teams
         .map((name, i) => ({ name, i, score: scores[i] }))
         .sort((a, b) => b.score - a.score)
@@ -224,7 +234,13 @@ function Question({
   return (
     <div className="question">
       <div className="eyebrow">
+        {data.label && data.label + "　/　"}
         {data.topic}　/　{data.price}
+        {data.paused && (
+          <div className="pausedBadge">
+            <Pause /> Пауза
+          </div>
+        )}
         {data.responding && (
           <div className="responding">Отвечает {data.responding}</div>
         )}
@@ -272,7 +288,7 @@ export function Board({ code }: { code: string }) {
           <p>{status}</p>
           <a href="#">Ввести другой код</a>
         </div>
-      ) : d.mode === "final" ? (
+      ) : d.mode === "final" || d.mode === "break" ? (
         <Final {...d} />
       ) : d.mode === "special" ? (
         <SpecialBoard data={d} />
@@ -282,7 +298,10 @@ export function Board({ code }: { code: string }) {
         <>
           <header>
             <Logo />
-            <strong>{d.title}</strong>
+            <strong>
+              {d.label && d.label + " · "}
+              {d.title}
+            </strong>
             <span>
               Выбирает　
               <Dot id={d.turn} />
@@ -338,16 +357,16 @@ export function Host({
   const now = useNow(),
     r = g.round,
     p = g.pack,
-    c = r.current === null ? null : cardAt(p, r.current);
+    index = r.index ?? 0,
+    count = roundCount(p),
+    c = r.current === null ? null : cardAt(fieldAt(p, index), r.current);
   const [status, info] = useState("Соединение…");
   const ref = useRef(g),
     link = useRef<Link | null>(null);
   const left = remaining(r, now);
   const reply = replyRemaining(r, now);
-  const special =
-    c && (c.modifier || (c.secret && r.recipient === undefined))
-      ? screen(g, now)
-      : null;
+  const frame = screen(g, now);
+  const special = frame.mode === "special" ? frame : null;
   const expired = !!c && !special && !c.secret && !left && !r.resolved;
   useEffect(() => {
     link.current = connect({
@@ -379,7 +398,7 @@ export function Host({
     save(next);
   }
   useEffect(() => {
-    if (r.selected === null || r.final) return;
+    if (r.selected === null || r.final || r.pausedReply !== undefined) return;
     if (r.replyUntil === undefined) {
       // An older saved session can have a selected team without a deadline.
       save({
@@ -432,7 +451,14 @@ export function Host({
         </div>
       </header>
       <div className="between title">
-        <h2>{c ? c.name + " · " + c.price : p.title}</h2>
+        <h2>
+          {!r.final && count > 1 && (
+            <span className="roundLabel">
+              Раунд {index + 1} из {count}
+            </span>
+          )}
+          {c ? c.name + " · " + c.price : p.title}
+        </h2>
         <div className="flex">
           <button
             disabled={!g.undo.length}
@@ -454,30 +480,29 @@ export function Host({
           )}
         </div>
       </div>
-      {r.final ? (
-        <Final teams={g.teams} scores={r.scores} />
-      ) : !c ? (
+      {frame.mode === "final" ? (
+        <Final {...frame} />
+      ) : frame.mode === "break" ? (
+        <div className="intermission">
+          <Final {...frame} />
+          <button
+            className="primary"
+            onClick={() => doIt({ type: "nextRound" })}
+          >
+            Начать раунд {frame.completed + 1}
+            <ChevronRight />
+          </button>
+        </div>
+      ) : frame.mode === "grid" ? (
         <>
           <p>
             Выбирает <b>{g.teams[r.turn]}</b>　·　Сыграно {r.used.length} из{" "}
-            {p.prices.length * p.topics.length}
+            {frame.prices.length * frame.topics.length}
           </p>
-          <Grid
-            data={{
-              mode: "grid",
-              title: p.title,
-              teams: g.teams,
-              turn: r.turn,
-              scores: r.scores,
-              topics: p.topics.map((t) => t.name),
-              prices: p.prices,
-              used: r.used,
-            }}
-            onOpen={(id) => doIt({ type: "open", id })}
-          />
-          <Scores data={{ teams: g.teams, ...r }} edit={adjust} />
+          <Grid data={frame} onOpen={(id) => doIt({ type: "open", id })} />
+          <Scores data={frame} edit={adjust} />
         </>
-      ) : special?.mode === "special" ? (
+      ) : !c ? null : special ? (
         <SpecialHost g={g} data={special} modifier={c.modifier} act={doIt} />
       ) : (
         <div className="columns">
@@ -512,7 +537,7 @@ export function Host({
                     ) : (
                       <>
                         <Play />
-                        Пуск
+                        {r.questionPaused ? "Продолжить" : "Пуск"}
                       </>
                     )}
                   </button>
@@ -566,12 +591,34 @@ export function Host({
                     : "Отвечает " + g.teams[r.selected]}
             </h3>
             {r.selected !== null && (
-              <div
-                className={"time " + (reply <= 5000 ? "low" : "")}
-                role="timer"
-                aria-label="Время на ответ"
-              >
-                {clock(reply)}
+              <div className="between replyClock">
+                <div
+                  className={"time " + (reply <= 5000 ? "low" : "")}
+                  role="timer"
+                  aria-label="Время на ответ"
+                >
+                  {clock(reply)}
+                </div>
+                <button
+                  disabled={!reply}
+                  onClick={() =>
+                    doIt({
+                      type: r.pausedReply === undefined ? "pause" : "resume",
+                    })
+                  }
+                >
+                  {r.pausedReply === undefined ? (
+                    <>
+                      <Pause />
+                      Пауза
+                    </>
+                  ) : (
+                    <>
+                      <Play />
+                      Продолжить
+                    </>
+                  )}
+                </button>
               </div>
             )}
             {r.timedOut !== undefined && !r.reveal && (

@@ -30,7 +30,15 @@ import {
   type Draft,
 } from "./drafts";
 import { commitDraft, readDrafts, removeDraft } from "./draftStorage";
-import { type Pack, type Session, valid, start, ANSWER_SECONDS } from "./game";
+import {
+  type Pack,
+  type Session,
+  valid,
+  start,
+  ANSWER_SECONDS,
+  roundCount,
+  allRounds,
+} from "./game";
 import "@fontsource-variable/manrope";
 import "katex/dist/katex.min.css";
 import "./style.css";
@@ -57,6 +65,7 @@ function Setup({
       </button>
       <h1>{pack.title}</h1>
       <p>
+        {roundCount(pack) > 1 && "Раундов — " + roundCount(pack) + "　·　"}
         {pack.duration} с на вопрос　·　{ANSWER_SECONDS} с на ответ команды　·　
         {pack.penalty ? "Со штрафами" : "Без штрафов"}
       </p>
@@ -154,6 +163,28 @@ function download({ localId: _id, ...p }: Game) {
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
+// A reload can interrupt IndexedDB just after the board receives an action.
+// Bridge that window with a small per-tab snapshot, without copying the pack.
+const pendingKey = "svoyak:pending-turn";
+function restoreTurn(saved?: Session) {
+  if (!saved) return saved;
+  try {
+    const raw = sessionStorage.getItem(pendingKey);
+    if (!raw) return saved;
+    const pending = JSON.parse(raw);
+    if (pending.code === saved.code && pending.revision > (saved.revision ?? 0))
+      return {
+        ...saved,
+        round: pending.round,
+        undo: pending.undo,
+        revision: pending.revision,
+      };
+  } catch {
+    /* IndexedDB is still available in storage-restricted browsers. */
+  }
+  return saved;
+}
+
 function Library({ hosting }: { hosting: boolean }) {
   const [packs, list] = useState<Game[] | null>(null),
     [game, record] = useState<Session>(),
@@ -166,7 +197,9 @@ function Library({ hosting }: { hosting: boolean }) {
       .then(([a, b, saved]) => {
         list(library(a));
         setDrafts(saved);
-        record(b);
+        const restored = restoreTurn(b);
+        if (restored && restored !== b) save(restored);
+        else record(b);
       })
       .catch(() =>
         warn(
@@ -182,8 +215,34 @@ function Library({ hosting }: { hosting: boolean }) {
     );
   }
   function save(s: Session) {
-    record(s);
-    store("session", s);
+    const revision = (s.revision ?? 0) + 1;
+    const next = { ...s, revision };
+    const snapshot = JSON.stringify({
+      code: s.code,
+      revision,
+      round: s.round,
+      undo: s.undo,
+    });
+    try {
+      sessionStorage.setItem(pendingKey, snapshot);
+    } catch {
+      /* Optional fallback. */
+    }
+    record(next);
+    void set("session", next).then(
+      () => {
+        try {
+          if (sessionStorage.getItem(pendingKey) === snapshot)
+            sessionStorage.removeItem(pendingKey);
+        } catch {
+          /* Optional fallback. */
+        }
+      },
+      () =>
+        warn(
+          "Не удалось сохранить партию. Проверьте свободное место в браузере.",
+        ),
+    );
   }
   function update(items: Game[]) {
     list(items);
@@ -268,8 +327,14 @@ function Library({ hosting }: { hosting: boolean }) {
               {game && !game.round.final ? (
                 <>
                   <p>
-                    Код {game.code}　·　Сыграно вопросов —{" "}
-                    {game.round.used.length}
+                    Код {game.code}　·　
+                    {roundCount(game.pack) > 1 &&
+                      "Раунд " +
+                        ((game.round.index ?? 0) + 1) +
+                        " из " +
+                        roundCount(game.pack) +
+                        "　·　"}
+                    Сыграно на поле — {game.round.used.length}
                   </p>
                   <button className="gold" onClick={go}>
                     <Play />
@@ -303,7 +368,9 @@ function Library({ hosting }: { hosting: boolean }) {
                 <h2>Черновики</h2>
               </div>
               {drafts.map((d) => {
-                const cards = d.pack.topics.flatMap((t) => t.cards);
+                const cards = allRounds(d.pack)
+                  .flat()
+                  .flatMap((t) => t.cards);
                 const date = new Date(d.updated).toLocaleString("ru-RU", {
                   day: "numeric",
                   month: "short",
@@ -406,7 +473,9 @@ function Library({ hosting }: { hosting: boolean }) {
                 <h3>{p.title}</h3>
                 <div className="meta">
                   <Grid2X2 />
-                  {p.topics.length} × {p.prices.length}
+                  {roundCount(p) > 1
+                    ? "Раундов — " + roundCount(p)
+                    : p.topics.length + " × " + p.prices.length}
                   <Timer />
                   {p.duration} с
                 </div>

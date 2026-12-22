@@ -1,5 +1,11 @@
 import { useLayoutEffect, useRef, useState } from "react";
-import { type Draft, complete } from "./drafts";
+import {
+  type Draft,
+  complete,
+  addRound,
+  removeRound,
+  changeColumns,
+} from "./drafts";
 import { saveDraft } from "./draftStorage";
 import { CellSettings } from "./special";
 import {
@@ -11,7 +17,14 @@ import {
   LockKeyhole,
   Sparkles,
 } from "lucide-react";
-import { valid, type Pack, type Card } from "./game";
+import {
+  valid,
+  fieldAt,
+  allRounds,
+  topicsAt,
+  type Pack,
+  type Card,
+} from "./game";
 import { blank } from "./demo";
 import { Rich } from "./ui";
 export function Editor({
@@ -24,6 +37,7 @@ export function Editor({
   back: (saved?: Draft) => void;
 }) {
   const [p, set] = useState(initial.pack),
+    [roundIndex, selectRound] = useState(initial.roundIndex ?? 0),
     [row, r] = useState(initial.row),
     [col, c] = useState(initial.col);
   const [state, report] = useState<"empty" | "saving" | "saved" | "failed">(
@@ -46,7 +60,14 @@ export function Editor({
     // Moving around an untouched game must not create a draft.
     if (!initial.updated && p === initial.pack) return;
     let active = true;
-    const draft = { id: initial.id, pack: p, row, col, updated: Date.now() };
+    const draft = {
+      id: initial.id,
+      pack: p,
+      roundIndex,
+      row,
+      col,
+      updated: Date.now(),
+    };
     report("saving");
     saveDraft(draft).then(
       () => {
@@ -61,7 +82,7 @@ export function Editor({
     return () => {
       active = false;
     };
-  }, [p, row, col, initial, retry]);
+  }, [p, roundIndex, row, col, initial, retry]);
 
   const busy = finishing || uploads > 0 || state === "saving";
   useLayoutEffect(() => {
@@ -73,14 +94,23 @@ export function Editor({
     window.addEventListener("beforeunload", protect);
     return () => window.removeEventListener("beforeunload", protect);
   }, [busy, state]);
-  const card = p.topics[row].cards[col];
+  const rounds = allRounds(p);
+  const { topics, prices } = fieldAt(p, roundIndex);
+  const card = topics[row].cards[col];
+  function goToRound(index: number) {
+    selectRound(index);
+    r(0);
+    c(0);
+  }
   function change(f: (v: Pack) => void) {
     const next = structuredClone(p);
     f(next);
     set(next);
   }
   function changeCard(patch: Partial<Card>) {
-    change((v) => Object.assign(v.topics[row].cards[col], patch));
+    change((v) =>
+      Object.assign(topicsAt(v, roundIndex)[row].cards[col], patch),
+    );
   }
   async function upload(file: File, k: string) {
     if (
@@ -95,20 +125,50 @@ export function Editor({
     reader.onload = () =>
       set((old) => {
         const next = structuredClone(old);
-        const q = next.topics[row]?.cards[col];
+        const q = topicsAt(next, roundIndex)[row]?.cards[col];
         if (q) Object.assign(q, { [k]: reader.result });
         return next;
       });
     reader.readAsDataURL(file);
   }
   async function submit() {
+    for (const [i, field] of rounds.entries()) {
+      const rowIndex = field.findIndex(
+        (t) => !t.name.trim() || !t.cards.every(complete),
+      );
+      if (rowIndex < 0) continue;
+      const topic = field[rowIndex];
+      const missing = topic.cards.findIndex((item) => !complete(item));
+      selectRound(i);
+      r(rowIndex);
+      c(Math.max(missing, 0));
+      return alert(
+        "Раунд " +
+          (i + 1) +
+          ". " +
+          (!topic.name.trim()
+            ? "Укажите название темы " + (rowIndex + 1) + "."
+            : "Заполните ячейку «" +
+              topic.name +
+              "» за " +
+              fieldAt(p, i).prices[missing] +
+              " баллов."),
+      );
+    }
     if (!valid(p))
       return alert(
         "Проверьте название, время (1–3600 секунд), цены (1–100 000) и темы. В каждой ячейке заполните вопрос с ответом или настройки модификатора.",
       );
     setFinishing(true);
     try {
-      await done({ id: initial.id, pack: p, row, col, updated: Date.now() });
+      await done({
+        id: initial.id,
+        pack: p,
+        roundIndex,
+        row,
+        col,
+        updated: Date.now(),
+      });
     } catch {
       setFinishing(false);
       alert(
@@ -197,9 +257,72 @@ export function Editor({
             ))}
           </div>
         </section>
+        <nav className="roundTabs" aria-label="Раунды игры">
+          {rounds.map((field, i) => {
+            const cards = field.flatMap((t) => t.cards);
+            return (
+              <button
+                key={i}
+                aria-pressed={roundIndex === i}
+                aria-label={"Раунд " + (i + 1)}
+                className={roundIndex === i ? "primary" : ""}
+                onClick={() => {
+                  if (i !== roundIndex) goToRound(i);
+                }}
+              >
+                Раунд {i + 1}
+                <small>
+                  {cards.filter(complete).length}/{cards.length}
+                </small>
+              </button>
+            );
+          })}
+          <button
+            className="addRound"
+            onClick={() => {
+              change(addRound);
+              goToRound(rounds.length);
+            }}
+          >
+            <Plus />
+            Добавить раунд
+          </button>
+        </nav>
         <div className="columns editor">
           <section className="card">
-            <h3>Игровое поле</h3>
+            <div className="between">
+              <h3>
+                Раунд {roundIndex + 1} · ×{roundIndex + 1}
+              </h3>
+              {rounds.length > 1 && (
+                <button
+                  className="plain"
+                  disabled={!!uploads}
+                  onClick={() => {
+                    if (
+                      !confirm(
+                        "Удалить раунд " +
+                          (roundIndex + 1) +
+                          " со всеми его вопросами? Номера и цены следующих раундов пересчитаются.",
+                      )
+                    )
+                      return;
+                    change((v) => removeRound(v, roundIndex));
+                    goToRound(Math.min(roundIndex, rounds.length - 2));
+                  }}
+                >
+                  <Trash2 />
+                  Удалить раунд
+                </button>
+              )}
+            </div>
+            <p className="roundHint">
+              {roundIndex === 0
+                ? "Здесь задаются базовые цены. Число столбцов общее для всех раундов."
+                : "Цены первого раунда умножены на " +
+                  (roundIndex + 1) +
+                  ". Темы и вопросы у каждого раунда свои."}
+            </p>
             <div
               className="matrix"
               style={{
@@ -210,11 +333,12 @@ export function Editor({
               }}
             >
               <small>Тема / цена</small>
-              {p.prices.map((price, i) => (
+              {prices.map((price, i) => (
                 <input
                   type="number"
                   min={1}
                   key={i}
+                  readOnly={roundIndex !== 0}
                   aria-label={"Цена " + (i + 1)}
                   value={price || ""}
                   onChange={(e) =>
@@ -223,13 +347,16 @@ export function Editor({
                 />
               ))}
               <span />
-              {p.topics.map((t, j) => (
+              {topics.map((t, j) => (
                 <div className="row" key={j}>
                   <input
                     placeholder={"Тема " + (j + 1)}
                     value={t.name}
                     onChange={(e) =>
-                      change((v) => (v.topics[j].name = e.target.value))
+                      change(
+                        (v) =>
+                          (topicsAt(v, roundIndex)[j].name = e.target.value),
+                      )
                     }
                   />
                   {t.cards.map((item, i) => (
@@ -237,7 +364,7 @@ export function Editor({
                       key={i}
                       title={[
                         t.name,
-                        p.prices[i],
+                        prices[i],
                         item.secret ? "Секрет" : "",
                         item.modifier ? "Модификатор" : "",
                         complete(item) ? "" : "Не заполнено",
@@ -260,16 +387,16 @@ export function Editor({
                       {item.modifier && <Sparkles />}
                       {!item.secret &&
                         !item.modifier &&
-                        (complete(item) ? <Check /> : p.prices[i])}
+                        (complete(item) ? <Check /> : prices[i])}
                     </button>
                   ))}
                   <button
                     title="Удалить тему"
-                    disabled={p.topics.length === 1}
+                    disabled={!!uploads || topics.length === 1}
                     className="plain"
                     onClick={() => {
                       if (confirm("Удалить тему вместе с вопросами?")) {
-                        change((v) => v.topics.splice(j, 1));
+                        change((v) => topicsAt(v, roundIndex).splice(j, 1));
                         r(0);
                       }
                     }}
@@ -281,10 +408,13 @@ export function Editor({
             </div>
             <div className="flex checks">
               <button
-                disabled={p.topics.length >= 10}
+                disabled={topics.length >= 10}
                 onClick={() =>
                   change((v) =>
-                    v.topics.push({ name: "", cards: v.prices.map(blank) }),
+                    topicsAt(v, roundIndex).push({
+                      name: "",
+                      cards: v.prices.map(blank),
+                    }),
                   )
                 }
               >
@@ -293,24 +423,22 @@ export function Editor({
               </button>
               <button
                 disabled={p.prices.length >= 8}
-                onClick={() =>
-                  change((v) => {
-                    v.prices.push((v.prices.at(-1) || 0) + 100);
-                    v.topics.forEach((t) => t.cards.push(blank()));
-                  })
-                }
+                onClick={() => change((v) => changeColumns(v, true))}
               >
                 <Plus />
-                Столбец
+                {rounds.length > 1 ? "Столбец во все раунды" : "Столбец"}
               </button>
               <button
-                disabled={p.prices.length === 1}
+                disabled={!!uploads || p.prices.length === 1}
                 onClick={() => {
-                  if (confirm("Удалить последний столбец?")) {
-                    change((v) => {
-                      v.prices.pop();
-                      v.topics.forEach((t) => t.cards.pop());
-                    });
+                  if (
+                    confirm(
+                      rounds.length > 1
+                        ? "Удалить последний столбец вместе с вопросами во всех раундах?"
+                        : "Удалить последний столбец?",
+                    )
+                  ) {
+                    change((v) => changeColumns(v, false));
                     c(0);
                   }
                 }}
@@ -326,7 +454,7 @@ export function Editor({
           </section>
           <section className="card">
             <h3>
-              {p.topics[row].name || "Тема " + (row + 1)} · {p.prices[col]}
+              {topics[row].name || "Тема " + (row + 1)} · {prices[col]}
             </h3>
             <CellSettings card={card} change={changeCard} />
             {!card.modifier && (

@@ -13,6 +13,7 @@ export type Card = {
   ai?: string;
   si?: string;
 };
+export type Topic = { name: string; cards: Card[] };
 export type Pack = {
   title: string;
   duration: number;
@@ -20,16 +21,21 @@ export type Pack = {
   sound: boolean;
   auto: boolean;
   prices: number[];
-  topics: { name: string; cards: Card[] }[];
+  // Keep the first field in place so existing games, drafts and JSON still work.
+  topics: Topic[];
+  extraRounds?: Topic[][];
 };
 export const ANSWER_SECONDS = 15;
 export type Round = {
+  index?: number;
   scores: number[];
   used: number[];
   turn: number;
   current: number | null;
   selected: number | null;
   replyUntil?: number;
+  pausedReply?: number;
+  questionPaused?: boolean;
   timedOut?: number;
   recipient?: number;
   outcome?: string;
@@ -41,6 +47,7 @@ export type Round = {
   final: boolean;
 };
 export type Session = {
+  revision?: number;
   code: string;
   pack: Pack;
   teams: string[];
@@ -63,44 +70,64 @@ export type Action =
         | "answer"
         | "solution"
         | "close"
+        | "nextRound"
         | "finish"
         | "undo"
         | "cancel";
     };
 export const makeCode = () =>
   String(100000 + (crypto.getRandomValues(new Uint32Array(1))[0] % 900000));
+export const roundCount = (p: Pack) => 1 + (p.extraRounds?.length ?? 0);
+export const allRounds = (p: Pack) => [p.topics, ...(p.extraRounds ?? [])];
+export const topicsAt = (p: Pack, index = 0) =>
+  index === 0 ? p.topics : p.extraRounds![index - 1];
+export function fieldAt(p: Pack, index = 0) {
+  return {
+    topics: topicsAt(p, index),
+    prices: p.prices.map((price) => price * (index + 1)),
+  };
+}
+
+function newRound(index: number, scores: number[], turn: number): Round {
+  return {
+    index,
+    scores,
+    turn,
+    current: null,
+    used: [],
+    selected: null,
+    rejected: [],
+    deadline: null,
+    left: 0,
+    reveal: 0,
+    resolved: false,
+    final: false,
+  };
+}
 export function start(pack: Pack, teams: string[]): Session {
   return {
     pack,
     teams,
     code: makeCode(),
     undo: [],
-    round: {
-      scores: teams.map(() => 0),
-      turn: 0,
-      current: null,
-      used: [],
-      selected: null,
-      rejected: [],
-      deadline: null,
-      left: 0,
-      reveal: 0,
-      resolved: false,
-      final: false,
-    },
+    round: newRound(
+      0,
+      teams.map(() => 0),
+      0,
+    ),
   };
 }
 export const remaining = (r: Round, now: number) =>
   Math.max(0, r.deadline === null ? r.left : r.deadline - now);
 export const replyRemaining = (r: Round, now: number) =>
   r.replyUntil === undefined
-    ? ANSWER_SECONDS * 1000
+    ? (r.pausedReply ?? ANSWER_SECONDS * 1000)
     : Math.max(0, Math.min(ANSWER_SECONDS * 1000, r.replyUntil - now));
 export const clock = (ms: number) =>
   [Math.floor(Math.ceil(ms / 1000) / 60), Math.ceil(ms / 1000) % 60]
     .map((x) => String(x).padStart(2, "0"))
     .join(":");
-export function cardAt(p: Pack, id: number) {
+export function cardAt(p: Pick<Pack, "topics" | "prices">, id: number) {
   const topic = p.topics[Math.floor(id / p.prices.length)];
   const i = id % p.prices.length;
   return { ...topic.cards[i], name: topic.name, price: p.prices[i] };
@@ -164,7 +191,7 @@ export function step(game: Session, event: Action, now = Date.now()): Session {
       round: {
         ...old,
         replyUntil:
-          old.selected === null
+          old.selected === null || old.pausedReply !== undefined
             ? undefined
             : now + (replyLeft ?? ANSWER_SECONDS * 1000),
         deadline: old.deadline === null ? null : now + old.left,
@@ -199,23 +226,33 @@ export function step(game: Session, event: Action, now = Date.now()): Session {
     r.final = true;
     r.selected = null;
     delete r.replyUntil;
+    delete r.pausedReply;
     r.current = null;
     r.deadline = null;
     return save();
   }
+  const index = r.index ?? 0;
+  const field = fieldAt(pack, index);
+  const size = field.prices.length * field.topics.length;
+  const last = index + 1 === roundCount(pack);
   if (r.current === null) {
+    if (event.type === "nextRound") {
+      if (last || r.used.length !== size) return game;
+      return { ...save(), round: newRound(index + 1, r.scores, r.turn) };
+    }
     if (
       event.type !== "open" ||
       r.used.includes(event.id) ||
       !Number.isInteger(event.id) ||
       event.id < 0 ||
-      event.id >= pack.topics.length * pack.prices.length
+      event.id >= size
     )
       return game;
     delete r.timedOut;
     delete r.recipient;
     delete r.outcome;
-    const card = cardAt(pack, event.id);
+    delete r.questionPaused;
+    const card = cardAt(field, event.id);
     const special = card.secret || card.modifier;
     Object.assign(r, {
       current: event.id,
@@ -228,7 +265,7 @@ export function step(game: Session, event: Action, now = Date.now()): Session {
     });
     return save();
   }
-  const { price, secret, modifier } = cardAt(pack, r.current);
+  const { price, secret, modifier } = cardAt(field, r.current);
   const isTeam = (id: number) =>
     Number.isInteger(id) && id >= 0 && id < teams.length;
   if (secret && r.recipient === undefined) {
@@ -278,6 +315,19 @@ export function step(game: Session, event: Action, now = Date.now()): Session {
   }
   if (modifier && event.type !== "close") return game;
   if (
+    r.selected !== null &&
+    (event.type === "pause" || event.type === "resume")
+  ) {
+    if (event.type === "pause" && r.replyUntil !== undefined) {
+      r.pausedReply = replyRemaining(r, now);
+      delete r.replyUntil;
+    } else if (event.type === "resume" && r.pausedReply !== undefined) {
+      r.replyUntil = now + r.pausedReply;
+      delete r.pausedReply;
+    } else return game;
+    return save();
+  }
+  if (
     secret &&
     !r.resolved &&
     event.type !== "right" &&
@@ -288,13 +338,14 @@ export function step(game: Session, event: Action, now = Date.now()): Session {
   const clearPick = () => {
     r.selected = null;
     delete r.replyUntil;
+    delete r.pausedReply;
   };
   if (event.type === "close") {
     r.used.push(r.current);
     r.current = null;
     r.deadline = null;
     clearPick();
-    r.final = r.used.length === pack.prices.length * pack.topics.length;
+    r.final = last && r.used.length === size;
     return save();
   }
   if (event.type === "answer" || event.type === "solution") {
@@ -317,12 +368,16 @@ export function step(game: Session, event: Action, now = Date.now()): Session {
       r.rejected.push(id);
       if (secret || r.rejected.length === teams.length) r.resolved = true;
       // A suspended tab may wake after the answer timer has already expired.
-      else r.deadline = (overdue ? prev.replyUntil! : now) + r.left;
+      else {
+        r.deadline = (overdue ? prev.replyUntil! : now) + r.left;
+        delete r.questionPaused;
+      }
     } else if (event.type !== "cancel") return game;
     clearPick();
     return save();
   }
   if (event.type === "restart") {
+    delete r.questionPaused;
     r.left = pack.duration * 1000;
     r.deadline = now + r.left;
     return save();
@@ -337,10 +392,13 @@ export function step(game: Session, event: Action, now = Date.now()): Session {
     r.selected = event.id;
     r.replyUntil = now + ANSWER_SECONDS * 1000;
     r.deadline = null;
-  } else if (event.type === "pause" && r.deadline !== null) r.deadline = null;
-  else if (event.type === "resume" && r.deadline === null)
+  } else if (event.type === "pause" && r.deadline !== null) {
+    r.deadline = null;
+    r.questionPaused = true;
+  } else if (event.type === "resume" && r.deadline === null) {
     r.deadline = now + r.left;
-  else return game;
+    delete r.questionPaused;
+  } else return game;
   return save();
 }
 
@@ -348,15 +406,25 @@ export function step(game: Session, event: Action, now = Date.now()): Session {
 export function screen({ pack: p, teams, round: r }: Session, now: number) {
   const base = { title: p.title, teams, scores: r.scores, turn: r.turn };
   if (r.final) return { ...base, mode: "final" as const };
+  const index = r.index ?? 0;
+  const field = fieldAt(p, index);
+  const label =
+    roundCount(p) > 1 ? "Раунд " + (index + 1) + " из " + roundCount(p) : "";
+  if (
+    r.current === null &&
+    r.used.length === field.topics.length * field.prices.length
+  )
+    return { ...base, mode: "break" as const, completed: index + 1 };
   if (r.current === null)
     return {
       ...base,
       mode: "grid" as const,
-      prices: p.prices,
-      topics: p.topics.map((t) => t.name),
+      label,
+      prices: field.prices,
+      topics: field.topics.map((t) => t.name),
       used: r.used,
     };
-  const c = cardAt(p, r.current);
+  const c = cardAt(field, r.current);
   // Until the team is chosen, even the type of the hidden content stays local.
   if (c.secret && r.recipient === undefined)
     return {
@@ -381,6 +449,7 @@ export function screen({ pack: p, teams, round: r }: Session, now: number) {
     };
   return {
     mode: "card" as const,
+    label,
     topic: c.name,
     price: c.price,
     stage: r.reveal,
@@ -390,7 +459,11 @@ export function screen({ pack: p, teams, round: r }: Session, now: number) {
     text: [c.q, c.a, c.s][r.reveal],
     image: [c.qi, c.ai, c.si][r.reveal] || "",
     left: r.selected === null ? remaining(r, now) : replyRemaining(r, now),
-    running: r.selected !== null || r.deadline !== null,
+    paused:
+      !r.resolved &&
+      (r.selected === null ? !!r.questionPaused : r.pausedReply !== undefined),
+    running:
+      r.selected === null ? r.deadline !== null : r.pausedReply === undefined,
   };
 }
 export type Screen = ReturnType<typeof screen>;
@@ -413,24 +486,28 @@ export function valid(p: Pack) {
     p.prices.length >= 1 &&
     p.prices.length <= 8 &&
     p.prices.every((x) => Number.isSafeInteger(x) && x > 0 && x <= 100000) &&
-    Array.isArray(p.topics) &&
-    p.topics.length >= 1 &&
-    p.topics.length <= 10 &&
-    p.topics.every(
-      (t) =>
-        t &&
-        text(t.name) &&
-        Array.isArray(t.cards) &&
-        t.cards.length === p.prices.length &&
-        t.cards.every(
-          (c: Card) =>
-            c &&
-            (c.secret === undefined || typeof c.secret === "boolean") &&
-            (c.modifier === undefined
-              ? (text(c.q) || !!c.qi) && (text(c.a) || !!c.ai)
-              : validModifier(c.modifier, c.secret)) &&
-            [c.q, c.a, c.s].every((v) => typeof v === "string") &&
-            [c.qi, c.ai, c.si].every(img),
+    (p.extraRounds === undefined || Array.isArray(p.extraRounds)) &&
+    allRounds(p).every(
+      (topics) =>
+        Array.isArray(topics) &&
+        topics.length >= 1 &&
+        topics.length <= 10 &&
+        topics.every(
+          (t) =>
+            t &&
+            text(t.name) &&
+            Array.isArray(t.cards) &&
+            t.cards.length === p.prices.length &&
+            t.cards.every(
+              (c: Card) =>
+                c &&
+                (c.secret === undefined || typeof c.secret === "boolean") &&
+                (c.modifier === undefined
+                  ? (text(c.q) || !!c.qi) && (text(c.a) || !!c.ai)
+                  : validModifier(c.modifier, c.secret)) &&
+                [c.q, c.a, c.s].every((v) => typeof v === "string") &&
+                [c.qi, c.ai, c.si].every(img),
+            ),
         ),
     )
   );
