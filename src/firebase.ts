@@ -26,29 +26,46 @@ export async function cloud({ host, code, receive, status }: Options) {
   let offset = 0,
     online = false,
     viewers = false,
-    foreign = false;
+    stopped = false,
+    revision = 0,
+    retry: number | undefined;
+  const hostStatus = () => status(viewers ? "Доска подключена" : "Ждём доску");
   const err = () => {
-    foreign = true;
-    status(host ? "Код занят. Смените код" : "Проверьте код комнаты");
+    if (!stopped) status("Проверьте код комнаты");
   };
   const offs = [
     onValue(ref(db, ".info/serverTimeOffset"), (s) => (offset = s.val() || 0)),
   ];
-  function push() {
-    if (!host || !online || foreign) return;
+  function push(attempt = 0) {
+    if (!host || !online || stopped) return;
+    clearTimeout(retry);
+    const version = ++revision;
     const p = packet(host);
     void set(room, {
       uid,
       at: serverTimestamp(),
       data: JSON.stringify(p.frame),
-    }).catch(err);
+    }).then(
+      () => {
+        if (!stopped && online && version === revision) hostStatus();
+      },
+      () => {
+        if (stopped || !online || version !== revision) return;
+        if (attempt >= 2) {
+          status("Запись отклонена. Смените код");
+          return;
+        }
+        // Recreate the current frame at retry time so the clock stays accurate.
+        status("Повторяем подключение…");
+        retry = window.setTimeout(() => push(attempt + 1), 1000 * (attempt + 1));
+      },
+    );
   }
   if (host)
     offs.push(
       onValue(presence, (s) => {
         viewers = s.exists();
-        if (online && !foreign)
-          status(viewers ? "Доска подключена" : "Ждём доску");
+        if (online && !stopped) hostStatus();
       }),
     );
   else
@@ -81,7 +98,6 @@ export async function cloud({ host, code, receive, status }: Options) {
         return;
       }
       if (host) {
-        status(viewers ? "Доска подключена" : "Ждём доску");
         push();
       } else
         void onDisconnect(me)
@@ -94,6 +110,8 @@ export async function cloud({ host, code, receive, status }: Options) {
   return {
     push,
     stop() {
+      stopped = true;
+      clearTimeout(retry);
       clearInterval(timer);
       offs.forEach((off) => off());
       if (!host) void remove(me).catch(() => {});
