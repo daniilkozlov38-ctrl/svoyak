@@ -4,6 +4,7 @@ import {
   complete,
   addRound,
   removeRound,
+  removeQuestion,
   changeColumns,
 } from "./drafts";
 import { saveDraft } from "./draftStorage";
@@ -21,6 +22,7 @@ import {
   valid,
   fieldAt,
   allRounds,
+  activeCards,
   topicsAt,
   type Pack,
   type Card,
@@ -44,6 +46,7 @@ export function Editor({
     initial.updated ? "saved" : "empty",
   );
   const [finishing, setFinishing] = useState(false);
+  const [lastDeleted, remember] = useState<{ marker: Card; previous: Card }>();
   const [uploads, setUploads] = useState(0);
   const [retry, tryAgain] = useState(0);
   const saved = useRef<Draft | undefined>(
@@ -112,6 +115,31 @@ export function Editor({
       Object.assign(topicsAt(v, roundIndex)[row].cards[col], patch),
     );
   }
+  function deleteSelected() {
+    const name = topics[row].name.trim() || "Тема " + (row + 1);
+    if (
+      !confirm(
+        "Удалить вопрос «" +
+          name +
+          "» за " +
+          prices[col] +
+          " баллов из раунда " +
+          (roundIndex + 1) +
+          "? Вместе с ним удалятся ответ, решение, рисунки и настройки этой ячейки.",
+      )
+    )
+      return;
+    const next = structuredClone(p);
+    const marker = removeQuestion(next, roundIndex, row, col);
+    remember({ marker, previous: card });
+    set(next);
+  }
+  function fillSlot(value: Card) {
+    change((v) => {
+      topicsAt(v, roundIndex)[row].cards[col] = value;
+    });
+    remember(undefined);
+  }
   async function upload(file: File, k: string) {
     if (
       !["image/png", "image/jpeg", "image/webp"].includes(file.type) ||
@@ -133,12 +161,24 @@ export function Editor({
   }
   async function submit() {
     for (const [i, field] of rounds.entries()) {
+      if (!activeCards(field).length) {
+        goToRound(i);
+        return alert(
+          "В раунде " +
+            (i + 1) +
+            " нет вопросов. Добавьте вопрос или удалите этот раунд.",
+        );
+      }
       const rowIndex = field.findIndex(
-        (t) => !t.name.trim() || !t.cards.every(complete),
+        (t) =>
+          !t.name.trim() ||
+          t.cards.some((item) => !item.removed && !complete(item)),
       );
       if (rowIndex < 0) continue;
       const topic = field[rowIndex];
-      const missing = topic.cards.findIndex((item) => !complete(item));
+      const missing = topic.cards.findIndex(
+        (item) => !item.removed && !complete(item),
+      );
       selectRound(i);
       r(rowIndex);
       c(Math.max(missing, 0));
@@ -259,7 +299,7 @@ export function Editor({
         </section>
         <nav className="roundTabs" aria-label="Раунды игры">
           {rounds.map((field, i) => {
-            const cards = field.flatMap((t) => t.cards);
+            const cards = activeCards(field);
             return (
               <button
                 key={i}
@@ -367,12 +407,17 @@ export function Editor({
                         prices[i],
                         item.secret ? "Секрет" : "",
                         item.modifier ? "Модификатор" : "",
-                        complete(item) ? "" : "Не заполнено",
+                        item.removed
+                          ? "Вопрос удалён"
+                          : complete(item)
+                            ? ""
+                            : "Не заполнено",
                       ]
                         .filter(Boolean)
                         .join(" · ")}
                       className={
                         "editTile " +
+                        (item.removed ? "vacant " : "") +
                         (row === j && col === i ? "primary " : "") +
                         (!complete(item) && (item.modifier || item.secret)
                           ? "incomplete"
@@ -385,7 +430,9 @@ export function Editor({
                     >
                       {item.secret && <LockKeyhole />}
                       {item.modifier && <Sparkles />}
-                      {!item.secret &&
+                      {item.removed && "—"}
+                      {!item.removed &&
+                        !item.secret &&
                         !item.modifier &&
                         (complete(item) ? <Check /> : prices[i])}
                     </button>
@@ -453,11 +500,40 @@ export function Editor({
             </p>
           </section>
           <section className="card">
-            <h3>
-              {topics[row].name || "Тема " + (row + 1)} · {prices[col]}
-            </h3>
-            <CellSettings card={card} change={changeCard} />
-            {!card.modifier && (
+            <div className="between cellHeading">
+              <h3>
+                {topics[row].name || "Тема " + (row + 1)} · {prices[col]}
+              </h3>
+              {!card.removed && (
+                <button
+                  className="plain deleteQuestion"
+                  disabled={!!uploads}
+                  onClick={deleteSelected}
+                >
+                  <Trash2 />
+                  Удалить вопрос
+                </button>
+              )}
+            </div>
+            {card.removed ? (
+              <div className="emptyQuestion">
+                <p>Эта ячейка останется пустой на игровом поле.</p>
+                <div className="flex">
+                  {lastDeleted?.marker === card && (
+                    <button onClick={() => fillSlot(lastDeleted.previous)}>
+                      Отменить удаление
+                    </button>
+                  )}
+                  <button className="primary" onClick={() => fillSlot(blank())}>
+                    <Plus />
+                    Добавить вопрос
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <CellSettings card={card} change={changeCard} />
+            )}
+            {!card.removed && !card.modifier && (
               <>
                 <p className="note">
                   Для формул используйте $…$ или $$…$$. Например,{" "}

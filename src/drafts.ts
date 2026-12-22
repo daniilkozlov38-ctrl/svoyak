@@ -1,4 +1,10 @@
-import { allRounds, validModifier, type Pack, type Card } from "./game.ts";
+import {
+  allRounds,
+  topicsAt,
+  validModifier,
+  type Pack,
+  type Card,
+} from "./game.ts";
 import { demo, empty, blank } from "./demo.ts";
 
 export type Game = Pack & { localId: string };
@@ -52,6 +58,16 @@ export function complete(card: Card) {
 }
 
 // These helpers operate on the editor's private copy of the pack.
+export function removeQuestion(
+  p: Pack,
+  index: number,
+  row: number,
+  col: number,
+): Card {
+  const empty: Card = { ...blank(), removed: true };
+  topicsAt(p, index)[row].cards[col] = empty;
+  return empty;
+}
 export function addRound(p: Pack) {
   (p.extraRounds ??= []).push([{ name: "", cards: p.prices.map(blank) }]);
 }

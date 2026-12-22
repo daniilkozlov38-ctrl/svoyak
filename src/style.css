@@ -1081,3 +1081,24 @@ hr {
   width: 1em;
   height: 1em;
 }
+
+.cellHeading,
+.emptyQuestion .flex {
+  flex-wrap: wrap;
+}
+.deleteQuestion.plain {
+  color: #b63229;
+}
+.deleteQuestion.plain:hover:not(:disabled) {
+  background: #fff0ee;
+}
+.editTile.vacant {
+  border-style: dashed;
+}
+.editTile.vacant:not(.primary) {
+  color: #7a849a;
+  background: #f4f6fb;
+}
+.grid .omitted {
+  visibility: hidden;
+}

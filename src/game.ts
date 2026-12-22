@@ -4,6 +4,7 @@ export type Modifier =
   | { kind: "custom"; text: string; points: number };
 
 export type Card = {
+  removed?: true;
   secret?: boolean;
   modifier?: Modifier;
   q: string;
@@ -81,9 +82,23 @@ export const roundCount = (p: Pack) => 1 + (p.extraRounds?.length ?? 0);
 export const allRounds = (p: Pack) => [p.topics, ...(p.extraRounds ?? [])];
 export const topicsAt = (p: Pack, index = 0) =>
   index === 0 ? p.topics : p.extraRounds![index - 1];
+export function activeCards(topics: Topic[]) {
+  return topics.flatMap((t) => t.cards).filter((card) => !card.removed);
+}
+
 export function fieldAt(p: Pack, index = 0) {
+  const topics = topicsAt(p, index);
+  const omitted: number[] = [];
+  // IDs keep their original row and price, even when a middle cell is removed.
+  topics.forEach((topic, row) =>
+    topic.cards.forEach((card, col) => {
+      if (card.removed) omitted.push(row * p.prices.length + col);
+    }),
+  );
   return {
-    topics: topicsAt(p, index),
+    topics,
+    omitted,
+    size: topics.length * p.prices.length - omitted.length,
     prices: p.prices.map((price) => price * (index + 1)),
   };
 }
@@ -233,7 +248,7 @@ export function step(game: Session, event: Action, now = Date.now()): Session {
   }
   const index = r.index ?? 0;
   const field = fieldAt(pack, index);
-  const size = field.prices.length * field.topics.length;
+  const { size } = field;
   const last = index + 1 === roundCount(pack);
   if (r.current === null) {
     if (event.type === "nextRound") {
@@ -245,7 +260,8 @@ export function step(game: Session, event: Action, now = Date.now()): Session {
       r.used.includes(event.id) ||
       !Number.isInteger(event.id) ||
       event.id < 0 ||
-      event.id >= size
+      event.id >= field.prices.length * field.topics.length ||
+      field.omitted.includes(event.id)
     )
       return game;
     delete r.timedOut;
@@ -410,10 +426,7 @@ export function screen({ pack: p, teams, round: r }: Session, now: number) {
   const field = fieldAt(p, index);
   const label =
     roundCount(p) > 1 ? "Раунд " + (index + 1) + " из " + roundCount(p) : "";
-  if (
-    r.current === null &&
-    r.used.length === field.topics.length * field.prices.length
-  )
+  if (r.current === null && r.used.length === field.size)
     return { ...base, mode: "break" as const, completed: index + 1 };
   if (r.current === null)
     return {
@@ -423,6 +436,8 @@ export function screen({ pack: p, teams, round: r }: Session, now: number) {
       prices: field.prices,
       topics: field.topics.map((t) => t.name),
       used: r.used,
+      omitted: field.omitted,
+      size: field.size,
     };
   const c = cardAt(field, r.current);
   // Until the team is chosen, even the type of the hidden content stays local.
@@ -475,6 +490,30 @@ export function valid(p: Pack) {
     (typeof x === "string" &&
       x.length < 2100000 &&
       /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+=*$/.test(x));
+  function validCard(c: Card) {
+    if (!c) return false;
+    if (c.removed === true) {
+      return (
+        c.q === "" &&
+        c.a === "" &&
+        c.s === "" &&
+        !c.qi &&
+        !c.ai &&
+        !c.si &&
+        c.secret === undefined &&
+        c.modifier === undefined
+      );
+    }
+    return (
+      c.removed === undefined &&
+      (c.secret === undefined || typeof c.secret === "boolean") &&
+      (c.modifier === undefined
+        ? (text(c.q) || !!c.qi) && (text(c.a) || !!c.ai)
+        : validModifier(c.modifier, c.secret)) &&
+      [c.q, c.a, c.s].every((v) => typeof v === "string") &&
+      [c.qi, c.ai, c.si].every(img)
+    );
+  }
   return (
     !!p &&
     text(p.title) &&
@@ -498,17 +537,9 @@ export function valid(p: Pack) {
             text(t.name) &&
             Array.isArray(t.cards) &&
             t.cards.length === p.prices.length &&
-            t.cards.every(
-              (c: Card) =>
-                c &&
-                (c.secret === undefined || typeof c.secret === "boolean") &&
-                (c.modifier === undefined
-                  ? (text(c.q) || !!c.qi) && (text(c.a) || !!c.ai)
-                  : validModifier(c.modifier, c.secret)) &&
-                [c.q, c.a, c.s].every((v) => typeof v === "string") &&
-                [c.qi, c.ai, c.si].every(img),
-            ),
-        ),
+            t.cards.every(validCard),
+        ) &&
+        activeCards(topics).length > 0,
     )
   );
 }

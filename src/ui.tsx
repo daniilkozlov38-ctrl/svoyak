@@ -119,6 +119,8 @@ function Grid({
           <div className="topic">{name}</div>
           {data.prices.map((price, i) => {
             const id = j * data.prices.length + i;
+            if (data.omitted?.includes(id))
+              return <span aria-hidden="true" key={id} className="omitted" />;
             return data.used.includes(id) ? (
               <span className="used" key={id}>
                 ·
@@ -497,7 +499,7 @@ export function Host({
         <>
           <p>
             Выбирает <b>{g.teams[r.turn]}</b>　·　Сыграно {r.used.length} из{" "}
-            {frame.prices.length * frame.topics.length}
+            {frame.size}
           </p>
           <Grid data={frame} onOpen={(id) => doIt({ type: "open", id })} />
           <Scores data={frame} edit={adjust} />

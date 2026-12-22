@@ -38,6 +38,7 @@ import {
   ANSWER_SECONDS,
   roundCount,
   allRounds,
+  activeCards,
 } from "./game";
 import "@fontsource-variable/manrope";
 import "katex/dist/katex.min.css";
@@ -368,9 +369,7 @@ function Library({ hosting }: { hosting: boolean }) {
                 <h2>Черновики</h2>
               </div>
               {drafts.map((d) => {
-                const cards = allRounds(d.pack)
-                  .flat()
-                  .flatMap((t) => t.cards);
+                const cards = allRounds(d.pack).flatMap(activeCards);
                 const date = new Date(d.updated).toLocaleString("ru-RU", {
                   day: "numeric",
                   month: "short",
@@ -475,7 +474,9 @@ function Library({ hosting }: { hosting: boolean }) {
                   <Grid2X2 />
                   {roundCount(p) > 1
                     ? "Раундов — " + roundCount(p)
-                    : p.topics.length + " × " + p.prices.length}
+                    : p.topics.some((t) => t.cards.some((card) => card.removed))
+                      ? "Ячеек — " + activeCards(p.topics).length
+                      : p.topics.length + " × " + p.prices.length}
                   <Timer />
                   {p.duration} с
                 </div>
