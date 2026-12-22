@@ -1,0 +1,262 @@
+export type Card = {
+  q: string;
+  a: string;
+  s: string;
+  qi?: string;
+  ai?: string;
+  si?: string;
+};
+export type Pack = {
+  title: string;
+  duration: number;
+  penalty: boolean;
+  sound: boolean;
+  auto: boolean;
+  prices: number[];
+  topics: { name: string; cards: Card[] }[];
+};
+export type Round = {
+  scores: number[];
+  used: number[];
+  turn: number;
+  current: number | null;
+  selected: number | null;
+  rejected: number[];
+  left: number;
+  deadline: number | null;
+  reveal: 0 | 1 | 2;
+  resolved: boolean;
+  final: boolean;
+};
+export type Session = {
+  code: string;
+  pack: Pack;
+  teams: string[];
+  round: Round;
+  undo: Round[];
+};
+export type Action =
+  | { type: "open" | "pick"; id: number }
+  | { type: "edit"; id: number; score: number }
+  | {
+      type:
+        | "right"
+        | "wrong"
+        | "pause"
+        | "resume"
+        | "restart"
+        | "answer"
+        | "solution"
+        | "close"
+        | "finish"
+        | "undo"
+        | "cancel";
+    };
+export const makeCode = () =>
+  String(100000 + (crypto.getRandomValues(new Uint32Array(1))[0] % 900000));
+export function start(pack: Pack, teams: string[]): Session {
+  return {
+    pack,
+    teams,
+    code: makeCode(),
+    undo: [],
+    round: {
+      scores: teams.map(() => 0),
+      turn: 0,
+      current: null,
+      used: [],
+      selected: null,
+      rejected: [],
+      deadline: null,
+      left: 0,
+      reveal: 0,
+      resolved: false,
+      final: false,
+    },
+  };
+}
+export const remaining = (r: Round, now: number) =>
+  Math.max(0, r.deadline === null ? r.left : r.deadline - now);
+export const clock = (ms: number) =>
+  [Math.floor(Math.ceil(ms / 1000) / 60), Math.ceil(ms / 1000) % 60]
+    .map((x) => String(x).padStart(2, "0"))
+    .join(":");
+export function cardAt(p: Pack, id: number) {
+  const topic = p.topics[Math.floor(id / p.prices.length)];
+  const i = id % p.prices.length;
+  return { name: topic.name, price: p.prices[i], ...topic.cards[i] };
+}
+export function step(game: Session, event: Action, now = Date.now()): Session {
+  const { pack, round: prev, teams, undo } = game;
+  if (event.type === "undo") {
+    if (!undo.length) return game;
+    const old = undo.at(-1)!;
+    return {
+      ...game,
+      round: {
+        ...old,
+        deadline: old.deadline === null ? null : now + old.left,
+      },
+      undo: undo.slice(0, -1),
+    };
+  }
+  const before = { ...prev, left: remaining(prev, now) };
+  const r = structuredClone(before);
+  const save = () => ({
+    ...game,
+    round: r,
+    undo: undo.slice(-59).concat(before),
+  });
+  if (
+    event.type === "edit" &&
+    teams[event.id] &&
+    Number.isSafeInteger(event.score)
+  ) {
+    r.scores[event.id] = event.score;
+    return save();
+  }
+  if (r.final) return game;
+  if (event.type === "finish") {
+    r.final = true;
+    r.current = null;
+    r.deadline = null;
+    return save();
+  }
+  if (r.current === null) {
+    if (
+      event.type !== "open" ||
+      r.used.includes(event.id) ||
+      !Number.isInteger(event.id) ||
+      event.id < 0 ||
+      event.id >= pack.topics.length * pack.prices.length
+    )
+      return game;
+    Object.assign(r, {
+      current: event.id,
+      left: pack.duration * 1000,
+      deadline: pack.auto ? now + pack.duration * 1000 : null,
+      reveal: 0,
+      rejected: [],
+      selected: null,
+      resolved: false,
+    });
+    return save();
+  }
+  const price = cardAt(pack, r.current).price;
+  if (event.type === "close") {
+    r.used.push(r.current);
+    r.current = null;
+    r.deadline = null;
+    r.selected = null;
+    r.final = r.used.length === pack.prices.length * pack.topics.length;
+    return save();
+  }
+  if (event.type === "answer" || event.type === "solution") {
+    r.deadline = null;
+    r.resolved = true;
+    r.selected = null;
+    r.reveal = event.type === "answer" ? 1 : 2;
+    return save();
+  }
+  if (r.resolved) return game;
+  if (r.selected !== null) {
+    const id = r.selected;
+    if (event.type === "right") {
+      r.scores[id] += price;
+      r.turn = id;
+      r.resolved = true;
+    } else if (event.type === "wrong") {
+      if (pack.penalty) r.scores[id] -= price;
+      r.rejected.push(id);
+      if (r.rejected.length === teams.length) r.resolved = true;
+      else r.deadline = now + r.left;
+    } else if (event.type !== "cancel") return game;
+    r.selected = null;
+    return save();
+  }
+  if (event.type === "restart") {
+    r.left = pack.duration * 1000;
+    r.deadline = now + r.left;
+    return save();
+  }
+  if (!r.left) return game;
+  if (
+    event.type === "pick" &&
+    teams[event.id] &&
+    !r.rejected.includes(event.id)
+  ) {
+    r.selected = event.id;
+    r.deadline = null;
+  } else if (event.type === "pause" && r.deadline !== null) r.deadline = null;
+  else if (event.type === "resume" && r.deadline === null)
+    r.deadline = now + r.left;
+  else return game;
+  return save();
+}
+
+// Construct an allowlist for the projector. Never send the pack or the history.
+export function screen({ pack: p, teams, round: r }: Session, now: number) {
+  const base = { title: p.title, teams, scores: r.scores, turn: r.turn };
+  if (r.final) return { ...base, mode: "final" as const };
+  if (r.current === null)
+    return {
+      ...base,
+      mode: "grid" as const,
+      prices: p.prices,
+      topics: p.topics.map((t) => t.name),
+      used: r.used,
+    };
+  const c = cardAt(p, r.current);
+  return {
+    mode: "card" as const,
+    topic: c.name,
+    price: c.price,
+    stage: r.reveal,
+    duration: p.duration,
+    done: r.resolved,
+    text: [c.q, c.a, c.s][r.reveal],
+    image: [c.qi, c.ai, c.si][r.reveal] || "",
+    left: remaining(r, now),
+    running: r.deadline !== null,
+  };
+}
+export type Screen = ReturnType<typeof screen>;
+export function valid(p: Pack) {
+  const text = (x: unknown) => typeof x === "string" && x.trim().length > 0;
+  const img = (x: unknown) =>
+    x === undefined ||
+    x === "" ||
+    (typeof x === "string" &&
+      x.length < 2100000 &&
+      /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+=*$/.test(x));
+  return (
+    !!p &&
+    text(p.title) &&
+    Number.isInteger(p.duration) &&
+    p.duration > 0 &&
+    p.duration <= 3600 &&
+    [p.auto, p.penalty, p.sound].every((v) => typeof v === "boolean") &&
+    Array.isArray(p.prices) &&
+    p.prices.length >= 1 &&
+    p.prices.length <= 8 &&
+    p.prices.every((x) => Number.isSafeInteger(x) && x > 0 && x <= 100000) &&
+    Array.isArray(p.topics) &&
+    p.topics.length >= 1 &&
+    p.topics.length <= 10 &&
+    p.topics.every(
+      (t) =>
+        t &&
+        text(t.name) &&
+        Array.isArray(t.cards) &&
+        t.cards.length === p.prices.length &&
+        t.cards.every(
+          (c: Card) =>
+            c &&
+            (text(c.q) || !!c.qi) &&
+            (text(c.a) || !!c.ai) &&
+            [c.q, c.a, c.s].every((v) => typeof v === "string") &&
+            [c.qi, c.ai, c.si].every(img),
+        ),
+    )
+  );
+}

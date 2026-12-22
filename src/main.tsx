@@ -1,0 +1,389 @@
+import { useEffect, useState } from "react";
+import { createRoot } from "react-dom/client";
+import { get, set } from "idb-keyval";
+import {
+  Monitor,
+  Play,
+  Copy,
+  Download,
+  Upload,
+  Pencil,
+  Trash2,
+  Plus,
+  Timer,
+  Grid2X2,
+  ArrowLeft,
+  ChevronRight,
+  UsersRound,
+} from "lucide-react";
+import { Board, Host, Logo, Dot } from "./ui";
+import { Editor } from "./editor";
+import { demo, empty } from "./demo";
+import { type Pack, type Session, valid, start } from "./game";
+import "@fontsource-variable/manrope";
+import "katex/dist/katex.min.css";
+import "./style.css";
+
+function Setup({
+  pack,
+  launch,
+  back,
+}: {
+  pack: Pack;
+  launch: (teams: string[]) => void;
+  back: () => void;
+}) {
+  const [teams, rename] = useState([
+    "Команда 1",
+    "Команда 2",
+    "Команда 3",
+    "Команда 4",
+  ]);
+  return (
+    <div className="narrow">
+      <button className="plain" onClick={back}>
+        <ArrowLeft />В библиотеку
+      </button>
+      <h1>{pack.title}</h1>
+      <p>
+        {pack.duration} с на вопрос　·　
+        {pack.penalty ? "Со штрафами" : "Без штрафов"}
+      </p>
+      <section className="card">
+        <h3>
+          <UsersRound /> Команды
+        </h3>
+        {teams.map((name, i) => (
+          <div key={i} className="flex line">
+            <Dot id={i} />
+            <input
+              aria-label={"Название команды " + (i + 1)}
+              maxLength={28}
+              value={name}
+              onChange={(e) =>
+                rename(teams.map((t, j) => (i === j ? e.target.value : t)))
+              }
+            />
+            <button
+              className="plain"
+              disabled={teams.length === 2}
+              onClick={() => rename(teams.filter((_, j) => i !== j))}
+            >
+              <Trash2 />
+            </button>
+          </div>
+        ))}
+        <button
+          className="plain"
+          disabled={teams.length >= 12}
+          onClick={() => rename([...teams, "Команда " + (teams.length + 1)])}
+        >
+          <Plus />
+          Добавить команду
+        </button>
+        <button
+          className="primary wide"
+          onClick={() => {
+            const t = teams.map((x) => x.trim());
+            if (t.includes("") || new Set(t).size < t.length)
+              return alert("У команд должны быть разные непустые названия.");
+            launch(t);
+          }}
+        >
+          <Play />
+          Начать игру
+        </button>
+      </section>
+      <p>
+        На доске откройте этот же сайт, нажмите «Подключить доску» и введите код
+        с пульта.
+      </p>
+    </div>
+  );
+}
+function Join() {
+  const [code, enter] = useState("");
+  return (
+    <main className="board">
+      <form
+        className="join"
+        onSubmit={(e) => {
+          e.preventDefault();
+          location.hash = "board/" + code;
+          document.documentElement.requestFullscreen?.().catch(() => {});
+        }}
+      >
+        <Logo />
+        <h1>Подключить доску</h1>
+        <p>Введите шесть цифр с пульта ведущего</p>
+        <input
+          aria-label="Код комнаты"
+          inputMode="numeric"
+          placeholder="000000"
+          autoFocus
+          maxLength={6}
+          value={code}
+          onChange={(e) => enter(e.target.value.replace(/\D/g, ""))}
+        />
+        <button className="gold wide" disabled={code.length !== 6}>
+          Подключиться
+          <ChevronRight />
+        </button>
+        <a href="#">В библиотеку</a>
+      </form>
+    </main>
+  );
+}
+function download(p: Pack) {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(
+    new Blob([JSON.stringify(p, null, 2)], { type: "application/json" }),
+  );
+  a.download = p.title + ".json";
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+function Library() {
+  const [packs, list] = useState<Pack[] | null>(null),
+    [game, record] = useState<Session>(),
+    [config, setup] = useState<Pack>(),
+    [editing, edit] = useState<number>(),
+    [hosting, host] = useState(location.hash === "#host");
+  const [error, warn] = useState("");
+  useEffect(() => {
+    Promise.all([get<Pack[]>("games"), get<Session>("session")])
+      .then(([a, b]) => {
+        list(a ?? [demo]);
+        record(b);
+      })
+      .catch(() =>
+        warn(
+          "Не удалось открыть хранилище браузера. Разрешите сайту сохранять данные.",
+        ),
+      );
+  }, []);
+  function store(key: string, value: unknown) {
+    void set(key, value).catch(() =>
+      warn(
+        "Не удалось сохранить данные. Проверьте свободное место и экспортируйте игру.",
+      ),
+    );
+  }
+  function save(s: Session) {
+    record(s);
+    store("session", s);
+  }
+  function update(items: Pack[]) {
+    list(items);
+    store("games", items);
+  }
+  function go() {
+    location.hash = "host";
+    host(true);
+  }
+  function back() {
+    edit(undefined);
+    setup(undefined);
+    host(false);
+    location.hash = "";
+  }
+  if (!packs)
+    return <div className="wrap">{error || "Открываем библиотеку…"}</div>;
+  async function upload(file: File) {
+    try {
+      const p = JSON.parse(await file.text());
+      if (!valid(p)) throw Error();
+      update([...packs!, p]);
+    } catch {
+      alert("Файл не подходит. Выберите комплект JSON в формате Свояка.");
+    }
+  }
+  return (
+    <>
+      {error && <div role="alert">{error}</div>}
+      {hosting && game ? (
+        <Host game={game} save={save} back={back} />
+      ) : config ? (
+        <Setup
+          pack={config}
+          back={back}
+          launch={(names) => {
+            if (
+              game &&
+              !game.round.final &&
+              !confirm("Заменить текущую партию? Её счёт будет потерян.")
+            )
+              return;
+            save(start(config, names));
+            go();
+          }}
+        />
+      ) : editing !== undefined ? (
+        <Editor
+          initial={packs[editing] || empty()}
+          done={(p) => {
+            const next = [...packs];
+            next[editing] = p;
+            update(next);
+            back();
+          }}
+          back={back}
+        />
+      ) : (
+        <div className="wrap library">
+          <header>
+            <Logo />
+            <a className="button" href="#join">
+              <Monitor />
+              Подключить доску
+            </a>
+          </header>
+          <section className="hero">
+            <div>
+              <div className="eyebrow">Пульт ведущего</div>
+              <h1>
+                {game && !game.round.final
+                  ? game.pack.title
+                  : "Своя игра в классе"}
+              </h1>
+              {game && !game.round.final ? (
+                <>
+                  <p>
+                    Код {game.code}　·　Сыграно вопросов —{" "}
+                    {game.round.used.length}
+                  </p>
+                  <button className="gold" onClick={go}>
+                    <Play />
+                    Продолжить игру
+                  </button>
+                </>
+              ) : (
+                <>
+                  <p>
+                    Подготовьте вопросы, соберите команды и выведите игру на
+                    большую доску.
+                  </p>
+                  <button className="gold" onClick={() => edit(packs.length)}>
+                    <Plus />
+                    Создать игру
+                  </button>
+                </>
+              )}
+            </div>
+            <div className="art" aria-hidden="true">
+              <div>100</div>
+              <div>300</div>
+              <div>
+                500<span>✦</span>
+              </div>
+            </div>
+          </section>
+          <div className="between title">
+            <h2>Мои игры</h2>
+            <div className="flex">
+              <label className="button">
+                <Upload />
+                Импорт
+                <input
+                  type="file"
+                  accept=".json"
+                  hidden
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (f) void upload(f);
+                    e.target.value = "";
+                  }}
+                />
+              </label>
+              <button className="primary" onClick={() => edit(packs.length)}>
+                <Plus />
+                Новая игра
+              </button>
+            </div>
+          </div>
+          {!packs.length && (
+            <p>
+              Здесь появятся сохранённые игры.{" "}
+              <button onClick={() => update([demo])}>Добавить пример</button>
+            </p>
+          )}
+          {packs.map((p, i) => (
+            <section className="card libraryRow" key={i}>
+              <div className="thumb">
+                <Grid2X2 size={26} />
+              </div>
+              <div className="grow">
+                <h3>{p.title}</h3>
+                <div className="meta">
+                  <Grid2X2 />
+                  {p.topics.length} × {p.prices.length}
+                  <Timer />
+                  {p.duration} с
+                </div>
+              </div>
+              <div className="flex controls">
+                <button
+                  className="plain"
+                  title="Редактировать"
+                  onClick={() => edit(i)}
+                >
+                  <Pencil />
+                </button>
+                <button
+                  className="plain"
+                  title="Сделать копию"
+                  onClick={() =>
+                    update([...packs, { ...p, title: p.title + " · копия" }])
+                  }
+                >
+                  <Copy />
+                </button>
+                <button
+                  className="plain"
+                  title="Скачать JSON"
+                  onClick={() => download(p)}
+                >
+                  <Download />
+                </button>
+                <button
+                  className="plain"
+                  title="Удалить"
+                  onClick={() => {
+                    if (confirm("Удалить «" + p.title + "» из библиотеки?"))
+                      update(packs.filter((_, j) => j !== i));
+                  }}
+                >
+                  <Trash2 />
+                </button>
+                <button className="primary" onClick={() => setup(p)}>
+                  <Play />
+                  Играть
+                </button>
+              </div>
+            </section>
+          ))}
+          <p className="note">
+            Игры и последняя партия хранятся в этом браузере. Для переноса на
+            другой компьютер скачайте игру в JSON.
+          </p>
+          {game?.round.final && (
+            <button onClick={go}>Итоги последней игры</button>
+          )}
+        </div>
+      )}
+    </>
+  );
+}
+function App() {
+  const [hash, setHash] = useState(location.hash);
+  useEffect(() => {
+    const update = () => setHash(location.hash);
+    window.addEventListener("hashchange", update);
+    return () => window.removeEventListener("hashchange", update);
+  }, []);
+  if (hash === "#join") return <Join />;
+  if (/^#board\/\d{6}$/.test(hash))
+    return <Board key={hash} code={hash.slice(7)} />;
+  return <Library key={hash === "#host" ? "host" : "home"} />;
+}
+createRoot(document.getElementById("root")!).render(<App />);

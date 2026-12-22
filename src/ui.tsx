@@ -1,0 +1,593 @@
+import { useEffect, useState, useRef, useLayoutEffect } from "react";
+import katex from "katex";
+import {
+  Trophy,
+  Flag,
+  Check,
+  Pause,
+  Play,
+  RotateCcw,
+  Undo2,
+  X,
+  Monitor,
+  ArrowLeft,
+  RefreshCw,
+  ChevronRight,
+  Maximize2,
+} from "lucide-react";
+import {
+  type Action,
+  type Session,
+  type Screen,
+  cardAt,
+  clock,
+  remaining,
+  step,
+  makeCode,
+} from "./game";
+import { connect, type Link, type Packet } from "./link";
+export const colors = [
+  "#ff765f",
+  "#56adff",
+  "#45c8a9",
+  "#ffc150",
+  "#c4a0ff",
+  "#ff8bbd",
+  "#83d5e5",
+  "#acc95a",
+  "#ea9b76",
+  "#9b9cff",
+  "#75da84",
+  "#eacc90",
+];
+export function MathText({ value }: { value: string }) {
+  return (
+    <>
+      {value.split(/(\$\$[\s\S]+?\$\$|\$[^$\n]+\$)/g).map((part, i) => {
+        if (i % 2 === 0) return part;
+        const display = part.startsWith("$$");
+        const n = display ? 2 : 1;
+        return (
+          <span
+            key={i}
+            dangerouslySetInnerHTML={{
+              __html: katex.renderToString(part.slice(n, -n), {
+                displayMode: display,
+                throwOnError: false,
+                trust: false,
+                maxSize: 10,
+                maxExpand: 500,
+              }),
+            }}
+          />
+        );
+      })}
+    </>
+  );
+}
+export function Rich({ value, image }: { value: string; image?: string }) {
+  return (
+    <div className="rich">
+      <MathText value={value} />
+      {image && <img src={image} alt="Иллюстрация" />}
+    </div>
+  );
+}
+function useNow() {
+  const [now, set] = useState(Date.now);
+  useEffect(() => {
+    const t = setInterval(() => set(Date.now()), 180);
+    return () => clearInterval(t);
+  }, []);
+  return now;
+}
+export function Logo() {
+  return (
+    <span className="logo">
+      <img src="./mark.svg" alt="" />
+      Свояк
+    </span>
+  );
+}
+export function Dot({ id }: { id: number }) {
+  return <i style={{ background: colors[id] }} />;
+}
+type GridData = Extract<Screen, { mode: "grid" }>;
+function Grid({
+  data,
+  onOpen,
+}: {
+  data: GridData;
+  onOpen?: (index: number) => void;
+}) {
+  return (
+    <div
+      className="grid"
+      style={{
+        gridTemplateColumns:
+          "minmax(0,2.4fr) repeat(" + data.prices.length + ", minmax(0,1fr))",
+        gridTemplateRows: "repeat(" + data.topics.length + ",minmax(0,1fr))",
+      }}
+    >
+      {data.topics.map((name, j) => (
+        <div className="row" key={j}>
+          <div className="topic">{name}</div>
+          {data.prices.map((price, i) => {
+            const id = j * data.prices.length + i;
+            return data.used.includes(id) ? (
+              <span className="used" key={id}>
+                ·
+              </span>
+            ) : onOpen ? (
+              <button key={id} onClick={() => onOpen(id)}>
+                {price}
+              </button>
+            ) : (
+              <span className="tile" key={id}>
+                {price}
+              </span>
+            );
+          })}
+        </div>
+      ))}
+    </div>
+  );
+}
+function Scores({
+  data,
+  edit,
+}: {
+  data: { teams: string[]; scores: number[]; turn: number };
+  edit?: (id: number) => void;
+}) {
+  return (
+    <div className="scores">
+      {data.teams.map((name, i) => (
+        <div key={i} className={data.turn === i ? "turn" : ""}>
+          <div>
+            <Dot id={i} />
+            {name}
+          </div>
+          {edit ? (
+            <button
+              className="plain"
+              title="Исправить счёт"
+              onClick={() => edit(i)}
+            >
+              {data.scores[i]}
+            </button>
+          ) : (
+            <b>{data.scores[i]}</b>
+          )}
+        </div>
+      ))}
+    </div>
+  );
+}
+function Final({ teams, scores }: { teams: string[]; scores: number[] }) {
+  return (
+    <div className="final">
+      <Trophy size={48} />
+      <h1>Итоги игры</h1>
+      {teams
+        .map((name, i) => ({ name, i, score: scores[i] }))
+        .sort((a, b) => b.score - a.score)
+        .map(({ name, score, i }) => (
+          <div key={i}>
+            <strong>{1 + scores.filter((n) => n > score).length}</strong>
+            <Dot id={i} />
+            {name}
+            <b>{score}</b>
+          </div>
+        ))}
+    </div>
+  );
+}
+function Question({
+  data,
+  at,
+}: {
+  data: Extract<Screen, { mode: "card" }>;
+  at: number;
+}) {
+  const now = useNow(),
+    box = useRef<HTMLDivElement>(null);
+  const left = Math.max(
+    0,
+    data.left - (data.running ? Math.max(0, now - at) : 0),
+  );
+  useLayoutEffect(() => {
+    const el = box.current!;
+    function fit() {
+      el.style.fontSize = "";
+      let size = parseFloat(getComputedStyle(el).fontSize);
+      while (
+        size > 17 &&
+        (el.scrollHeight > el.clientHeight + 1 ||
+          el.scrollWidth > el.clientWidth + 1)
+      )
+        el.style.fontSize = (size -= 2) + "px";
+    }
+    const observer = new ResizeObserver(fit);
+    observer.observe(el);
+    el.addEventListener("load", fit, true);
+    fit();
+    return () => {
+      observer.disconnect();
+      el.removeEventListener("load", fit, true);
+    };
+  }, [data.text, data.image]);
+  return (
+    <div className="question">
+      <div className="eyebrow">
+        {data.topic}　/　{data.price}
+      </div>
+      {data.stage ? (
+        <h1>{data.stage === 1 ? "Ответ" : "Решение"}</h1>
+      ) : (
+        <div className={"time " + (left <= 10000 ? "low" : "")}>
+          {clock(left)}
+        </div>
+      )}
+      <div className="fit" ref={box} key={data.text}>
+        <Rich value={data.text} image={data.image} />
+      </div>
+      {!data.stage && (
+        <div className="bar">
+          <span
+            style={{
+              width: (100 * left) / data.duration / 1000 + "%",
+              background: left <= 10000 ? "#ff745c" : "",
+            }}
+          />
+        </div>
+      )}
+    </div>
+  );
+}
+export function Board({ code }: { code: string }) {
+  const [p, set] = useState<Packet>(),
+    [status, info] = useState("Соединение…");
+  useEffect(
+    () =>
+      connect({
+        code,
+        status: info,
+        receive: (packet) => set({ ...packet, at: Date.now() }),
+      }).stop,
+    [code],
+  );
+  const d = p?.frame;
+  return (
+    <main className="board">
+      {!d ? (
+        <div className="join">
+          <Logo />
+          <h1>{code}</h1>
+          <p>{status}</p>
+          <a href="#">Ввести другой код</a>
+        </div>
+      ) : d.mode === "final" ? (
+        <Final {...d} />
+      ) : d.mode === "card" ? (
+        <Question data={d} at={p!.at} />
+      ) : (
+        <>
+          <header>
+            <Logo />
+            <strong>{d.title}</strong>
+            <span>
+              Выбирает　
+              <Dot id={d.turn} />
+              {d.teams[d.turn]}
+            </span>
+          </header>
+          <Grid data={d} />
+          <Scores data={d} />
+        </>
+      )}
+      {d && status !== "В эфире" && <small className="offline">{status}</small>}
+      <button
+        className="fullscreen"
+        title="На весь экран"
+        onClick={() =>
+          document.fullscreenElement
+            ? document.exitFullscreen()
+            : document.documentElement.requestFullscreen?.()
+        }
+      >
+        <Maximize2 />
+      </button>
+    </main>
+  );
+}
+let audio: AudioContext | undefined;
+function chime(freq: number) {
+  try {
+    const ctx = (audio ??= new AudioContext());
+    void ctx.resume();
+    const osc = ctx.createOscillator(),
+      gain = ctx.createGain();
+    osc.frequency.value = freq;
+    gain.gain.setValueAtTime(0.12, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.36);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start();
+    osc.stop(ctx.currentTime + 0.38);
+  } catch {
+    /* Sound is optional. */
+  }
+}
+export function Host({
+  game: g,
+  save,
+  back,
+}: {
+  game: Session;
+  save: (g: Session) => void;
+  back: () => void;
+}) {
+  const now = useNow(),
+    r = g.round,
+    p = g.pack,
+    c = r.current === null ? null : cardAt(p, r.current);
+  const [status, info] = useState("Соединение…");
+  const ref = useRef(g),
+    link = useRef<Link | null>(null);
+  const left = remaining(r, now);
+  const expired = !!c && !left && !r.resolved;
+  useEffect(() => {
+    link.current = connect({
+      code: g.code,
+      host: () => ref.current,
+      status: info,
+    });
+    return link.current.stop;
+  }, [g.code]);
+  useEffect(() => {
+    ref.current = g;
+    link.current?.push();
+  }, [g]);
+  useEffect(() => {
+    if (expired && p.sound) chime(330);
+  }, [expired, p.sound]);
+  function doIt(e: Action) {
+    const next = step(g, e);
+    if (next !== g && p.sound && ["right", "wrong", "open"].includes(e.type))
+      chime(e.type === "right" ? 880 : e.type === "wrong" ? 185 : 554);
+    save(next);
+  }
+  function adjust(id: number) {
+    const value = prompt(
+      "Новый счёт команды «" + g.teams[id] + "»",
+      String(r.scores[id]),
+    );
+    if (value?.trim() && Number.isSafeInteger(Number(value)))
+      doIt({ type: "edit", id, score: Number(value) });
+  }
+  return (
+    <div className="wrap host">
+      <header>
+        <button className="plain" onClick={back}>
+          <ArrowLeft />
+          Библиотека
+        </button>
+        <div className="flex">
+          <span
+            className={"status " + (status === "Доска подключена" ? "ok" : "")}
+          >
+            {status}
+          </span>
+          <a
+            className="code"
+            title="Открыть доску в новой вкладке"
+            target="_blank"
+            rel="noopener"
+            href={"#board/" + g.code}
+          >
+            <Monitor />
+            {g.code}
+          </a>
+          <button
+            className="plain"
+            title="Сменить код"
+            onClick={() => {
+              if (confirm("Отключить доску и создать новый код?"))
+                save({ ...g, code: makeCode() });
+            }}
+          >
+            <RefreshCw />
+          </button>
+        </div>
+      </header>
+      <div className="between title">
+        <h2>{c ? c.name + " · " + c.price : p.title}</h2>
+        <div className="flex">
+          <button
+            disabled={!g.undo.length}
+            onClick={() => doIt({ type: "undo" })}
+          >
+            <Undo2 />
+            Отменить
+          </button>
+          {!r.final && (
+            <button
+              onClick={() => {
+                if (confirm("Завершить игру и показать итоги?"))
+                  doIt({ type: "finish" });
+              }}
+            >
+              <Flag />
+              Завершить
+            </button>
+          )}
+        </div>
+      </div>
+      {r.final ? (
+        <Final teams={g.teams} scores={r.scores} />
+      ) : !c ? (
+        <>
+          <p>
+            Выбирает <b>{g.teams[r.turn]}</b>　·　Сыграно {r.used.length} из{" "}
+            {p.prices.length * p.topics.length}
+          </p>
+          <Grid
+            data={{
+              mode: "grid",
+              title: p.title,
+              teams: g.teams,
+              turn: r.turn,
+              scores: r.scores,
+              topics: p.topics.map((t) => t.name),
+              prices: p.prices,
+              used: r.used,
+            }}
+            onOpen={(id) => doIt({ type: "open", id })}
+          />
+          <Scores data={{ teams: g.teams, ...r }} edit={adjust} />
+        </>
+      ) : (
+        <div className="columns">
+          <section className="card">
+            <div className="between">
+              <b className={"time " + (left <= 10000 ? "low" : "")}>
+                {clock(left)}
+              </b>
+              {!r.resolved && r.selected === null && (
+                <div className="flex">
+                  <button
+                    disabled={!left}
+                    onClick={() =>
+                      doIt({ type: r.deadline ? "pause" : "resume" })
+                    }
+                  >
+                    {r.deadline ? (
+                      <>
+                        <Pause />
+                        Пауза
+                      </>
+                    ) : (
+                      <>
+                        <Play />
+                        Пуск
+                      </>
+                    )}
+                  </button>
+                  <button
+                    title="Начать отсчёт заново"
+                    onClick={() => doIt({ type: "restart" })}
+                  >
+                    <RotateCcw />
+                  </button>
+                </div>
+              )}
+            </div>
+            <div className="prompt">
+              <Rich value={c.q} image={c.qi} />
+            </div>
+            <hr />
+            <div className="between">
+              <b>Ответ</b>
+              <button
+                disabled={r.selected !== null || r.reveal === 1}
+                onClick={() => doIt({ type: "answer" })}
+              >
+                {r.reveal === 1 ? "На доске" : "Показать ответ"}
+              </button>
+            </div>
+            <Rich value={c.a} image={c.ai} />
+            {(c.s || c.si) && (
+              <>
+                <hr />
+                <div className="between">
+                  <b>Решение</b>
+                  <button
+                    disabled={r.selected !== null || r.reveal === 2}
+                    onClick={() => doIt({ type: "solution" })}
+                  >
+                    {r.reveal === 2 ? "На доске" : "Показать решение"}
+                  </button>
+                </div>
+                <Rich value={c.s} image={c.si} />
+              </>
+            )}
+          </section>
+          <aside className="card">
+            <h3>
+              {r.resolved
+                ? "Вопрос разыгран"
+                : expired
+                  ? "Время вышло"
+                  : r.selected === null
+                    ? "Кто отвечает?"
+                    : "Отвечает " + g.teams[r.selected]}
+            </h3>
+            {g.teams.map((team, id) => (
+              <div className="team" key={id}>
+                <button
+                  className={id === r.selected ? "chosen" : ""}
+                  disabled={
+                    r.selected !== null ||
+                    expired ||
+                    r.rejected.includes(id) ||
+                    r.resolved
+                  }
+                  onClick={() => doIt({ type: "pick", id })}
+                >
+                  <Dot id={id} />
+                  {team}
+                  {r.rejected.includes(id) && <X />}
+                </button>
+                <button
+                  className="plain"
+                  title="Исправить счёт"
+                  onClick={() => adjust(id)}
+                >
+                  {r.scores[id]}
+                </button>
+              </div>
+            ))}
+            {r.selected !== null ? (
+              <>
+                <div className="flex votes">
+                  <button
+                    className="yes"
+                    onClick={() => doIt({ type: "right" })}
+                  >
+                    <Check />
+                    Верно +{c.price}
+                  </button>
+                  <button
+                    className="no"
+                    onClick={() => doIt({ type: "wrong" })}
+                  >
+                    <X />
+                    Неверно {p.penalty ? "−" + c.price : ""}
+                  </button>
+                </div>
+                <button
+                  className="plain"
+                  onClick={() => doIt({ type: "cancel" })}
+                >
+                  Снять выбор
+                </button>
+              </>
+            ) : (
+              <button
+                className="primary wide"
+                onClick={() => doIt({ type: "close" })}
+              >
+                Закрыть вопрос
+                <ChevronRight />
+              </button>
+            )}
+            <p className="note">
+              Нажмите на счёт, чтобы исправить его вручную.
+            </p>
+          </aside>
+        </div>
+      )}
+    </div>
+  );
+}
