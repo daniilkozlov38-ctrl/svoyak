@@ -22,6 +22,7 @@ import {
   cardAt,
   clock,
   remaining,
+  replyRemaining,
   step,
   makeCode,
 } from "./game";
@@ -196,6 +197,7 @@ function Question({
     0,
     data.left - (data.running ? Math.max(0, now - at) : 0),
   );
+  const low = left <= (data.responding ? 5000 : 10000);
   useLayoutEffect(() => {
     const el = box.current!;
     function fit() {
@@ -221,13 +223,14 @@ function Question({
     <div className="question">
       <div className="eyebrow">
         {data.topic}　/　{data.price}
+        {data.responding && (
+          <div className="responding">Отвечает {data.responding}</div>
+        )}
       </div>
       {data.stage ? (
         <h1>{data.stage === 1 ? "Ответ" : "Решение"}</h1>
       ) : (
-        <div className={"time " + (left <= 10000 ? "low" : "")}>
-          {clock(left)}
-        </div>
+        <div className={"time " + (low ? "low" : "")}>{clock(left)}</div>
       )}
       <div className="fit" ref={box} key={data.text}>
         <Rich value={data.text} image={data.image} />
@@ -237,7 +240,7 @@ function Question({
           <span
             style={{
               width: (100 * left) / data.duration / 1000 + "%",
-              background: left <= 10000 ? "#ff745c" : "",
+              background: low ? "#ff745c" : "",
             }}
           />
         </div>
@@ -336,6 +339,7 @@ export function Host({
   const ref = useRef(g),
     link = useRef<Link | null>(null);
   const left = remaining(r, now);
+  const reply = replyRemaining(r, now);
   const expired = !!c && !left && !r.resolved;
   useEffect(() => {
     link.current = connect({
@@ -354,10 +358,28 @@ export function Host({
   }, [expired, p.sound]);
   function doIt(e: Action) {
     const next = step(g, e);
-    if (next !== g && p.sound && ["right", "wrong", "open"].includes(e.type))
-      chime(e.type === "right" ? 880 : e.type === "wrong" ? 185 : 554);
+    if (next === g) return;
+    if (p.sound) {
+      if (
+        e.type === "wrong" ||
+        (r.selected !== null && next.round.timedOut === r.selected)
+      )
+        chime(185);
+      else if (e.type === "right") chime(880);
+      else if (e.type === "open") chime(554);
+    }
     save(next);
   }
+  useEffect(() => {
+    if (r.selected === null || r.final) return;
+    if (r.replyUntil === undefined) {
+      // An older saved session can have a selected team without a deadline.
+      save({
+        ...g,
+        round: { ...r, replyUntil: Date.now() + replyRemaining(r, now) },
+      });
+    } else if (reply === 0) doIt({ type: "timeout" });
+  }, [g, reply]);
   function adjust(id: number) {
     const value = prompt(
       "Новый счёт команды «" + g.teams[id] + "»",
@@ -454,6 +476,12 @@ export function Host({
               <b className={"time " + (left <= 10000 ? "low" : "")}>
                 {clock(left)}
               </b>
+              {r.selected !== null && (
+                <span className="flex">
+                  <Pause size={18} />
+                  Вопрос на паузе
+                </span>
+              )}
               {!r.resolved && r.selected === null && (
                 <div className="flex">
                   <button
@@ -523,6 +551,47 @@ export function Host({
                     ? "Кто отвечает?"
                     : "Отвечает " + g.teams[r.selected]}
             </h3>
+            {r.selected !== null && (
+              <div
+                className={"time " + (reply <= 5000 ? "low" : "")}
+                role="timer"
+                aria-label="Время на ответ"
+              >
+                {clock(reply)}
+              </div>
+            )}
+            {r.timedOut !== undefined && !r.reveal && (
+              <p className="timeout" role="status">
+                Время вышло у команды «{g.teams[r.timedOut]}»
+                {p.penalty ? " · −" + c.price : ""}
+              </p>
+            )}
+            {r.selected !== null && (
+              <>
+                <div className="flex votes">
+                  <button
+                    className="yes"
+                    onClick={() => doIt({ type: "right" })}
+                  >
+                    <Check />
+                    Верно +{c.price}
+                  </button>
+                  <button
+                    className="no"
+                    onClick={() => doIt({ type: "wrong" })}
+                  >
+                    <X />
+                    Неверно {p.penalty ? "−" + c.price : ""}
+                  </button>
+                </div>
+                <button
+                  className="plain"
+                  onClick={() => doIt({ type: "cancel" })}
+                >
+                  Снять выбор
+                </button>
+              </>
+            )}
             {g.teams.map((team, id) => (
               <div className="team" key={id}>
                 <button
@@ -548,32 +617,7 @@ export function Host({
                 </button>
               </div>
             ))}
-            {r.selected !== null ? (
-              <>
-                <div className="flex votes">
-                  <button
-                    className="yes"
-                    onClick={() => doIt({ type: "right" })}
-                  >
-                    <Check />
-                    Верно +{c.price}
-                  </button>
-                  <button
-                    className="no"
-                    onClick={() => doIt({ type: "wrong" })}
-                  >
-                    <X />
-                    Неверно {p.penalty ? "−" + c.price : ""}
-                  </button>
-                </div>
-                <button
-                  className="plain"
-                  onClick={() => doIt({ type: "cancel" })}
-                >
-                  Снять выбор
-                </button>
-              </>
-            ) : (
+            {r.selected === null && (
               <button
                 className="primary wide"
                 onClick={() => doIt({ type: "close" })}

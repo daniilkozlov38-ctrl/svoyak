@@ -529,6 +529,10 @@ hr {
 .team .chosen {
   opacity: 1;
 }
+.timeout {
+  color: #b63229;
+  font-weight: 750;
+}
 .votes {
   margin: 20px 0 8px;
   flex-wrap: wrap;
@@ -609,6 +613,14 @@ hr {
 }
 .question .eyebrow {
   font-size: min(2.1vw, 4vh);
+}
+.responding {
+  margin-top: 1vh;
+  font-size: min(3.2vw, 5vh);
+  text-transform: none;
+  letter-spacing: normal;
+  color: white;
+  overflow-wrap: anywhere;
 }
 .question .time {
   font-size: min(9vw, 15vh);

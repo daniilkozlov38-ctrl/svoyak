@@ -30,7 +30,7 @@ import {
   type Draft,
 } from "./drafts";
 import { commitDraft, readDrafts, removeDraft } from "./draftStorage";
-import { type Pack, type Session, valid, start } from "./game";
+import { type Pack, type Session, valid, start, ANSWER_SECONDS } from "./game";
 import "@fontsource-variable/manrope";
 import "katex/dist/katex.min.css";
 import "./style.css";
@@ -57,7 +57,7 @@ function Setup({
       </button>
       <h1>{pack.title}</h1>
       <p>
-        {pack.duration} с на вопрос　·　
+        {pack.duration} с на вопрос　·　{ANSWER_SECONDS} с на ответ команды　·　
         {pack.penalty ? "Со штрафами" : "Без штрафов"}
       </p>
       <section className="card">

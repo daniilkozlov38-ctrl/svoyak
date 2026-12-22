@@ -15,12 +15,15 @@ export type Pack = {
   prices: number[];
   topics: { name: string; cards: Card[] }[];
 };
+export const ANSWER_SECONDS = 15;
 export type Round = {
   scores: number[];
   used: number[];
   turn: number;
   current: number | null;
   selected: number | null;
+  replyUntil?: number;
+  timedOut?: number;
   rejected: number[];
   left: number;
   deadline: number | null;
@@ -33,7 +36,7 @@ export type Session = {
   pack: Pack;
   teams: string[];
   round: Round;
-  undo: Round[];
+  undo: (Round & { replyLeft?: number })[];
 };
 export type Action =
   | { type: "open" | "pick"; id: number }
@@ -42,6 +45,7 @@ export type Action =
       type:
         | "right"
         | "wrong"
+        | "timeout"
         | "pause"
         | "resume"
         | "restart"
@@ -77,6 +81,10 @@ export function start(pack: Pack, teams: string[]): Session {
 }
 export const remaining = (r: Round, now: number) =>
   Math.max(0, r.deadline === null ? r.left : r.deadline - now);
+export const replyRemaining = (r: Round, now: number) =>
+  r.replyUntil === undefined
+    ? ANSWER_SECONDS * 1000
+    : Math.max(0, Math.min(ANSWER_SECONDS * 1000, r.replyUntil - now));
 export const clock = (ms: number) =>
   [Math.floor(Math.ceil(ms / 1000) / 60), Math.ceil(ms / 1000) % 60]
     .map((x) => String(x).padStart(2, "0"))
@@ -88,13 +96,24 @@ export function cardAt(p: Pack, id: number) {
 }
 export function step(game: Session, event: Action, now = Date.now()): Session {
   const { pack, round: prev, teams, undo } = game;
+  // Check the deadline here too, in case a late click beats the browser timer.
+  const overdue =
+    prev.selected !== null &&
+    prev.replyUntil !== undefined &&
+    now >= prev.replyUntil;
+  if (overdue) event = { type: "timeout" };
+  else if (event.type === "timeout") return game;
   if (event.type === "undo") {
     if (!undo.length) return game;
-    const old = undo.at(-1)!;
+    const { replyLeft, ...old } = undo.at(-1)!;
     return {
       ...game,
       round: {
         ...old,
+        replyUntil:
+          old.selected === null
+            ? undefined
+            : now + (replyLeft ?? ANSWER_SECONDS * 1000),
         deadline: old.deadline === null ? null : now + old.left,
       },
       undo: undo.slice(0, -1),
@@ -105,7 +124,14 @@ export function step(game: Session, event: Action, now = Date.now()): Session {
   const save = () => ({
     ...game,
     round: r,
-    undo: undo.slice(-59).concat(before),
+    undo: undo.slice(-59).concat({
+      ...before,
+      // Undoing a timeout gives the team a fresh attempt.
+      replyLeft:
+        prev.selected === null || overdue
+          ? undefined
+          : replyRemaining(prev, now),
+    }),
   });
   if (
     event.type === "edit" &&
@@ -118,6 +144,8 @@ export function step(game: Session, event: Action, now = Date.now()): Session {
   if (r.final) return game;
   if (event.type === "finish") {
     r.final = true;
+    r.selected = null;
+    delete r.replyUntil;
     r.current = null;
     r.deadline = null;
     return save();
@@ -131,6 +159,7 @@ export function step(game: Session, event: Action, now = Date.now()): Session {
       event.id >= pack.topics.length * pack.prices.length
     )
       return game;
+    delete r.timedOut;
     Object.assign(r, {
       current: event.id,
       left: pack.duration * 1000,
@@ -143,18 +172,22 @@ export function step(game: Session, event: Action, now = Date.now()): Session {
     return save();
   }
   const price = cardAt(pack, r.current).price;
+  const clearPick = () => {
+    r.selected = null;
+    delete r.replyUntil;
+  };
   if (event.type === "close") {
     r.used.push(r.current);
     r.current = null;
     r.deadline = null;
-    r.selected = null;
+    clearPick();
     r.final = r.used.length === pack.prices.length * pack.topics.length;
     return save();
   }
   if (event.type === "answer" || event.type === "solution") {
     r.deadline = null;
     r.resolved = true;
-    r.selected = null;
+    clearPick();
     r.reveal = event.type === "answer" ? 1 : 2;
     return save();
   }
@@ -165,13 +198,15 @@ export function step(game: Session, event: Action, now = Date.now()): Session {
       r.scores[id] += price;
       r.turn = id;
       r.resolved = true;
-    } else if (event.type === "wrong") {
+    } else if (event.type === "wrong" || event.type === "timeout") {
+      if (overdue) r.timedOut = id;
       if (pack.penalty) r.scores[id] -= price;
       r.rejected.push(id);
       if (r.rejected.length === teams.length) r.resolved = true;
-      else r.deadline = now + r.left;
+      // A suspended tab may wake after the answer timer has already expired.
+      else r.deadline = (overdue ? prev.replyUntil! : now) + r.left;
     } else if (event.type !== "cancel") return game;
-    r.selected = null;
+    clearPick();
     return save();
   }
   if (event.type === "restart") {
@@ -185,7 +220,9 @@ export function step(game: Session, event: Action, now = Date.now()): Session {
     teams[event.id] &&
     !r.rejected.includes(event.id)
   ) {
+    delete r.timedOut;
     r.selected = event.id;
+    r.replyUntil = now + ANSWER_SECONDS * 1000;
     r.deadline = null;
   } else if (event.type === "pause" && r.deadline !== null) r.deadline = null;
   else if (event.type === "resume" && r.deadline === null)
@@ -212,12 +249,13 @@ export function screen({ pack: p, teams, round: r }: Session, now: number) {
     topic: c.name,
     price: c.price,
     stage: r.reveal,
-    duration: p.duration,
+    responding: r.selected === null ? null : teams[r.selected],
+    duration: r.selected === null ? p.duration : ANSWER_SECONDS,
     done: r.resolved,
     text: [c.q, c.a, c.s][r.reveal],
     image: [c.qi, c.ai, c.si][r.reveal] || "",
-    left: remaining(r, now),
-    running: r.deadline !== null,
+    left: r.selected === null ? remaining(r, now) : replyRemaining(r, now),
+    running: r.selected !== null || r.deadline !== null,
   };
 }
 export type Screen = ReturnType<typeof screen>;
