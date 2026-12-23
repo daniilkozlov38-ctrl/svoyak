@@ -107,7 +107,9 @@ test("scores, turn and code continue, used cells reset and future data stays hid
     const next = act(structuredClone(g), "nextRound", 400);
     const back = act(next, "undo", 500);
     assert.deepEqual(screen(back, 500), frame);
-    assert.equal(screen(act(back, "undo", 600), 600).text, "Q" + n);
+    const result = act(back, "undo", 600);
+    assert.equal(screen(result, 600).text, "A" + n);
+    assert.equal(screen(act(result, "undo", 700), 700).text, "Q" + n);
     g = next;
   }
   assert.equal(screen(g, 0).mode, "final");

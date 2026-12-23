@@ -22,6 +22,25 @@ async function viewerId(auth: ReturnType<typeof getAuth>) {
   return (await pendingLogin).user.uid;
 }
 
+// Two full-size illustrations can exceed the 3,000,000-character room limit.
+// Resize only the projected copies, keeping originals in the teacher's game.
+async function boardImage(src: string) {
+  const img = new Image();
+  img.src = src;
+  await img.decode();
+  const canvas = document.createElement("canvas");
+  const ctx = canvas.getContext("2d")!;
+  let scale = Math.min(1, 1600 / Math.max(img.naturalWidth, img.naturalHeight));
+  for (;;) {
+    canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
+    canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+    const copy = canvas.toDataURL("image/webp", 0.9);
+    if (copy.length < 1200000) return copy;
+    scale *= 0.75;
+  }
+}
+
 // Only the current public projection is stored in the relay.
 export async function cloud({ host, code, receive, status }: Options) {
   const app =
@@ -45,15 +64,26 @@ export async function cloud({ host, code, receive, status }: Options) {
   const offs = [
     onValue(ref(db, ".info/serverTimeOffset"), (s) => (offset = s.val() || 0)),
   ];
-  function push(attempt = 0) {
+  async function push(attempt = 0) {
     if (!host || !online || stopped) return;
     clearTimeout(retry);
     const version = ++revision;
-    const p = packet(host);
+    const { frame } = packet(host);
+    let data = JSON.stringify(frame);
+    if (data.length >= 3000000 && frame.mode === "card" && frame.solution) {
+      const resized = await Promise.all(
+        [frame.image, frame.solution.image].map((src) =>
+          src ? boardImage(src).catch(() => "") : "",
+        ),
+      );
+      if (stopped || !online || version !== revision) return;
+      [frame.image, frame.solution.image] = resized;
+      data = JSON.stringify(frame);
+    }
     void set(room, {
       uid,
       at: serverTimestamp(),
-      data: JSON.stringify(p.frame),
+      data,
     }).then(
       () => {
         if (!stopped && online && version === revision) hostStatus();

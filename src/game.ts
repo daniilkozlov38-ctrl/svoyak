@@ -209,6 +209,16 @@ function positionAt(play: NonNullable<Round["playback"]>, now: number) {
   return play.position + (play.playing ? Math.max(0, now - play.at) / 1000 : 0);
 }
 
+function questionExpired(r: Round, now: number) {
+  return (
+    r.current !== null &&
+    r.selected === null &&
+    !r.resolved &&
+    r.deadline !== null &&
+    now >= r.deadline
+  );
+}
+
 export function step(game: Session, event: Action, now = Date.now()): Session {
   const { pack, round: prev, teams, undo } = game;
   // Check the deadline here too, in case a late click beats the browser timer.
@@ -217,7 +227,21 @@ export function step(game: Session, event: Action, now = Date.now()): Session {
     prev.replyUntil !== undefined &&
     now >= prev.replyUntil;
   if (overdue) event = { type: "timeout" };
-  else if (event.type === "timeout") return game;
+  else if (event.type === "timeout") {
+    if (!questionExpired(prev, now)) return game;
+    // Expiry isn't a separate host decision. Undo should still reverse the last ruling.
+    const round = { ...prev, resolved: true, left: 0, deadline: null };
+    // A restart from the host should bring the clip back at the beginning.
+    if (round.playback)
+      round.playback = {
+        ...round.playback,
+        playing: false,
+        position: 0,
+        waiting: false,
+        at: now,
+      };
+    return { ...game, round };
+  }
   if (event.type === "undo") {
     if (!undo.length) return game;
     const { replyLeft, ...old } = undo.at(-1)!;
@@ -452,6 +476,9 @@ export function step(game: Session, event: Action, now = Date.now()): Session {
     r.reveal = event.type === "answer" ? 1 : 2;
     return save();
   }
+  // Keep the host's restart option after the main clock runs out.
+  if (event.type === "restart" && r.resolved && !secret && !r.reveal && !r.left)
+    r.resolved = false;
   if (r.resolved) return game;
   if (r.selected !== null) {
     const id = r.selected;
@@ -471,6 +498,7 @@ export function step(game: Session, event: Action, now = Date.now()): Session {
       }
     } else if (event.type !== "cancel") return game;
     clearPick();
+    if (r.resolved) delete r.playback;
     return save();
   }
   if (event.type === "restart") {
@@ -549,21 +577,29 @@ export function screen({ pack: p, teams, round: r }: Session, now: number) {
           : rule(c.modifier),
       outcome: r.outcome,
     };
+  // A reconnect or a heartbeat can race the host's timeout effect.
+  const done = r.resolved || questionExpired(r, now);
+  const automatic = done && r.reveal === 0;
+  const stage = automatic ? 1 : r.reveal;
   const clip = c.audio ?? c.video;
   return {
     mode: "card" as const,
     label,
     topic: c.name,
     price: c.price,
-    stage: r.reveal,
+    stage,
     responding: r.selected === null ? null : teams[r.selected],
     duration: r.selected === null ? p.duration : ANSWER_SECONDS,
-    done: r.resolved,
-    text: [c.q, c.a, c.s][r.reveal],
-    image: [c.qi, c.ai, c.si][r.reveal] || "",
+    done,
+    text: [c.q, c.a, c.s][stage],
+    image: [c.qi, c.ai, c.si][stage] || "",
+    solution:
+      automatic && (c.s.trim() || c.si)
+        ? { text: c.s, image: c.si || "" }
+        : undefined,
     // Keep the existing wire field for playback. MIME distinguishes audio and video.
     video:
-      r.reveal === 0 && clip && r.playback
+      stage === 0 && clip && r.playback
         ? {
             id: r.playback.id,
             size: clip.size,
@@ -574,10 +610,11 @@ export function screen({ pack: p, teams, round: r }: Session, now: number) {
         : undefined,
     left: r.selected === null ? remaining(r, now) : replyRemaining(r, now),
     paused:
-      !r.resolved &&
+      !done &&
       (r.selected === null ? !!r.questionPaused : r.pausedReply !== undefined),
     running:
-      r.selected === null ? r.deadline !== null : r.pausedReply === undefined,
+      !done &&
+      (r.selected === null ? r.deadline !== null : r.pausedReply === undefined),
   };
 }
 export type Screen = ReturnType<typeof screen>;

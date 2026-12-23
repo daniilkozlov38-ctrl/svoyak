@@ -29,6 +29,7 @@ import {
   step,
   makeCode,
 } from "./game";
+import { fitBoard } from "./boardLayout";
 import { HostClip, BoardClip } from "./videos";
 import { SpecialBoard, SpecialHost } from "./special";
 import { connect, type Link, type Packet } from "./link";
@@ -215,27 +216,10 @@ function Question({
     data.left - (data.running ? Math.max(0, now - at) : 0),
   );
   const low = left <= (data.responding ? 5000 : 10000);
-  useLayoutEffect(() => {
-    const el = box.current!;
-    function fit() {
-      el.style.fontSize = "";
-      let size = parseFloat(getComputedStyle(el).fontSize);
-      while (
-        size > 17 &&
-        (el.scrollHeight > el.clientHeight + 1 ||
-          el.scrollWidth > el.clientWidth + 1)
-      )
-        el.style.fontSize = (size -= 2) + "px";
-    }
-    const observer = new ResizeObserver(fit);
-    observer.observe(el);
-    el.addEventListener("load", fit, true);
-    fit();
-    return () => {
-      observer.disconnect();
-      el.removeEventListener("load", fit, true);
-    };
-  }, [data.text, data.image]);
+  useLayoutEffect(
+    () => fitBoard(box.current!),
+    [data.text, data.image, data.stage, data.solution, !!data.video],
+  );
   return (
     <div className={"question" + (data.video ? " videoQuestion" : "")}>
       <div className="eyebrow">
@@ -251,7 +235,7 @@ function Question({
         )}
       </div>
       {data.stage ? (
-        <h1>{data.stage === 1 ? "Ответ" : "Решение"}</h1>
+        !data.solution && <h1>{data.stage === 1 ? "Ответ" : "Решение"}</h1>
       ) : (
         <div className={"time " + (low ? "low" : "")}>{clock(left)}</div>
       )}
@@ -259,12 +243,28 @@ function Question({
         <BoardClip key={data.video.id} code={code} video={data.video} at={at} />
       )}
       <div
-        className="fit"
+        className={data.solution ? "fit resultSlide" : "fit"}
         ref={box}
         key={data.text}
         hidden={!!data.video && !data.text && !data.image}
       >
-        <Rich value={data.text} image={data.image} />
+        {data.solution ? (
+          <div className="resultContent">
+            <h1>Ответ</h1>
+            <Rich value={data.text} image={data.image} />
+            <h2>Решение</h2>
+            <Rich value={data.solution.text} image={data.solution.image} />
+          </div>
+        ) : data.stage ? (
+          <Rich value={data.text} image={data.image} />
+        ) : (
+          <div className="questionPrompt">
+            <div className="rich">
+              <MathText value={data.text} />
+            </div>
+            {data.image && <img src={data.image} alt="Иллюстрация к вопросу" />}
+          </div>
+        )}
       </div>
       {!data.stage && (
         <div className="bar">
@@ -380,7 +380,10 @@ export function Host({
   const reply = replyRemaining(r, now);
   const frame = screen(g, now);
   const special = frame.mode === "special" ? frame : null;
-  const expired = !!c && !special && !c.secret && !left && !r.resolved;
+  const expired = !!c && !special && !c.secret && !left && !r.reveal;
+  const automatic = frame.mode === "card" && frame.done && !r.reveal;
+  const answerShown = automatic || r.reveal === 1;
+  const solutionShown = automatic || r.reveal === 2;
   useEffect(() => {
     link.current = connect({
       code: g.code,
@@ -410,6 +413,9 @@ export function Host({
     }
     save(next);
   }
+  useEffect(() => {
+    if (expired && !r.resolved) doIt({ type: "timeout" });
+  }, [g, expired]);
   useEffect(() => {
     if (r.selected === null || r.final || r.pausedReply !== undefined) return;
     if (r.replyUntil === undefined) {
@@ -534,7 +540,7 @@ export function Host({
                   Вопрос на паузе
                 </span>
               )}
-              {!r.resolved && r.selected === null && (
+              {(!r.resolved || expired) && r.selected === null && (
                 <div className="flex">
                   <button
                     disabled={!left}
@@ -565,7 +571,7 @@ export function Host({
             </div>
             <div className="prompt">
               <Rich value={c.q} image={c.qi} />
-              {(c.audio || c.video) && r.playback && (
+              {(c.audio || c.video) && r.playback && !automatic && (
                 <HostClip
                   key={r.playback.id}
                   code={g.code}
@@ -579,23 +585,23 @@ export function Host({
             <div className="between">
               <b>Ответ</b>
               <button
-                disabled={r.selected !== null || r.reveal === 1}
+                disabled={r.selected !== null || answerShown}
                 onClick={() => doIt({ type: "answer" })}
               >
-                {r.reveal === 1 ? "На доске" : "Показать ответ"}
+                {answerShown ? "На доске" : "Показать ответ"}
               </button>
             </div>
             <Rich value={c.a} image={c.ai} />
-            {(c.s || c.si) && (
+            {(c.s.trim() || c.si) && (
               <>
                 <hr />
                 <div className="between">
                   <b>Решение</b>
                   <button
-                    disabled={r.selected !== null || r.reveal === 2}
+                    disabled={r.selected !== null || solutionShown}
                     onClick={() => doIt({ type: "solution" })}
                   >
-                    {r.reveal === 2 ? "На доске" : "Показать решение"}
+                    {solutionShown ? "На доске" : "Показать решение"}
                   </button>
                 </div>
                 <Rich value={c.s} image={c.si} />
@@ -604,10 +610,10 @@ export function Host({
           </section>
           <aside className="card">
             <h3>
-              {r.resolved
-                ? "Вопрос разыгран"
-                : expired
-                  ? "Время вышло"
+              {expired
+                ? "Время вышло"
+                : r.resolved
+                  ? "Вопрос разыгран"
                   : r.selected === null
                     ? "Кто отвечает?"
                     : "Отвечает " + g.teams[r.selected]}

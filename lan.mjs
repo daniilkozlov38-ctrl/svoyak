@@ -81,7 +81,7 @@ const server = createServer(async (req, res) => {
         let size = 0;
         for await (const b of req) {
           size += b.length;
-          if (size > 4000000) return end(413);
+          if (size > 5000000) return end(413);
           chunks.push(b);
         }
         const data = JSON.parse(Buffer.concat(chunks).toString());
