@@ -26,6 +26,9 @@ export function CellSettings({
       case "loss":
         change({ modifier: { kind, points: 1000 } });
         break;
+      case "flip":
+        change({ modifier: { kind } });
+        break;
       case "swap":
         change({ secret: true, modifier: { kind } });
         break;
@@ -33,7 +36,7 @@ export function CellSettings({
         change({ modifier: { kind, text: "", points: 0 } });
         break;
       default:
-        change({ modifier: undefined });
+        change({ modifier: undefined, withQuestion: undefined });
     }
   }
   return (
@@ -48,11 +51,22 @@ export function CellSettings({
           <optgroup label="Модификаторы">
             <option value="gift">Бонус команде справа</option>
             <option value="loss">Штраф самой дальней команде</option>
+            <option value="flip">Плюс на минус</option>
             <option value="swap">Обмен очками после передачи</option>
             <option value="custom">Своё правило</option>
           </optgroup>
         </select>
       </label>
+      {m && (
+        <label className="flex secretToggle">
+          <input
+            type="checkbox"
+            checked={!!card.withQuestion}
+            onChange={(e) => change({ withQuestion: e.target.checked })}
+          />
+          Вопрос после модификатора
+        </label>
+      )}
       <label className="flex secretToggle">
         <input
           type="checkbox"
@@ -89,7 +103,7 @@ export function CellSettings({
           />
         </label>
       )}
-      {m && m.kind !== "swap" && (
+      {m && "points" in m && (
         <label>
           {m.kind === "custom" ? "Изменение счёта" : "Баллы"}
           <input
@@ -111,7 +125,7 @@ export function CellSettings({
           </p>
         ) : (
           <p className="previewRule">
-            {m.kind !== "swap" &&
+            {"points" in m &&
             !(m.points > 0 && m.points <= 100000 && Number.isInteger(m.points))
               ? "Укажите целое число от 1 до 100 000."
               : rule(m)}
@@ -126,7 +140,11 @@ export function CellSettings({
       )}
       {m && (
         <p className="note">
-          Модификатор занимает всю ячейку. Таймер не запускается.
+          {card.withQuestion
+            ? card.secret
+              ? "Модификатор и вопрос получит одна команда. После применения правила у неё будет одна попытка на 15 секунд."
+              : "Примените правило, затем откройте вопрос на пульте. Баллы за ответ считаются отдельно."
+            : "Модификатор занимает всю ячейку. Таймер не запускается."}
         </p>
       )}
     </div>
@@ -173,11 +191,13 @@ export function SpecialHost({
   g,
   data,
   modifier: m,
+  withQuestion,
   act,
 }: {
   g: Session;
   data: SpecialFrame;
   modifier?: Modifier;
+  withQuestion?: boolean;
   act: (a: Action) => void;
 }) {
   const { round: r, teams } = g;
@@ -215,9 +235,11 @@ export function SpecialHost({
             ))}
             <button
               className="primary wide"
-              onClick={() => act({ type: "close" })}
+              onClick={() =>
+                act({ type: withQuestion ? "showQuestion" : "close" })
+              }
             >
-              Закрыть ячейку
+              {withQuestion ? "Открыть вопрос" : "Закрыть ячейку"}
             </button>
           </>
         ) : data.passing ? (
@@ -244,6 +266,22 @@ export function SpecialHost({
                   </button>
                 ),
             )}
+          </>
+        ) : m?.kind === "flip" ? (
+          <>
+            <h3>Смена знака</h3>
+            <div className="between tally">
+              <span>{teams[actor]}</span>
+              <b>
+                {signed(r.scores[actor])} → {signed(-r.scores[actor])}
+              </b>
+            </div>
+            <button
+              className="primary wide"
+              onClick={() => act({ type: "apply" })}
+            >
+              Сменить знак
+            </button>
           </>
         ) : swap ? (
           <>

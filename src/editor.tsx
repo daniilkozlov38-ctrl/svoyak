@@ -424,7 +424,11 @@ export function Editor({
                         t.name,
                         prices[i],
                         item.secret ? "Секрет" : "",
-                        item.modifier ? "Модификатор" : "",
+                        item.modifier
+                          ? item.withQuestion
+                            ? "Модификатор и вопрос"
+                            : "Модификатор"
+                          : "",
                         item.removed
                           ? "Вопрос удалён"
                           : complete(item)
@@ -551,7 +555,7 @@ export function Editor({
             ) : (
               <CellSettings card={card} change={changeCard} />
             )}
-            {!card.removed && !card.modifier && (
+            {!card.removed && (!card.modifier || card.withQuestion) && (
               <>
                 <MediaInput
                   file={card.audio ?? card.video}

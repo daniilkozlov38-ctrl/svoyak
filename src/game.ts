@@ -2,6 +2,7 @@ import { validClip } from "./media.ts";
 export type Modifier =
   | { kind: "gift" | "loss"; points: number }
   | { kind: "swap" }
+  | { kind: "flip" }
   | { kind: "custom"; text: string; points: number };
 
 export type Card = {
@@ -10,6 +11,8 @@ export type Card = {
   removed?: true;
   secret?: boolean;
   modifier?: Modifier;
+  // Older packs may keep dormant question fields on modifier-only cards.
+  withQuestion?: boolean;
   q: string;
   a: string;
   s: string;
@@ -50,6 +53,7 @@ export type Round = {
   timedOut?: number;
   recipient?: number;
   outcome?: string;
+  afterModifier?: true;
   rejected: number[];
   left: number;
   deadline: number | null;
@@ -76,6 +80,8 @@ export type Action =
     }
   | { type: "decline" }
   | { type: "edit"; id: number; score: number }
+  | { type: "editScores"; scores: number[] }
+  | { type: "showQuestion" }
   | {
       type:
         | "right"
@@ -166,6 +172,7 @@ export function cardAt(p: Pick<Pack, "topics" | "prices">, id: number) {
 export function validModifier(m: Modifier, secret = false) {
   if (!m || typeof m !== "object") return false;
   if (m.kind === "swap") return secret;
+  if (m.kind === "flip") return true;
   if (!Number.isSafeInteger(m.points) || Math.abs(m.points) > 100000)
     return false;
   if (m.kind === "custom")
@@ -192,6 +199,8 @@ export function rule(m: Modifier) {
         formatPoints(m.points) +
         "."
       );
+    case "flip":
+      return "Поменяйте знак своего счёта. Плюс станет минусом, минус станет плюсом, а ноль останется нулём.";
     case "swap":
       return "Обменяйтесь очками с командой, которая передала вам вопрос.";
     case "custom":
@@ -199,14 +208,37 @@ export function rule(m: Modifier) {
   }
 }
 export function delta(m: Modifier) {
-  return m.kind === "swap" ? 0 : m.kind === "loss" ? -m.points : m.points;
+  return "points" in m ? (m.kind === "loss" ? -m.points : m.points) : 0;
 }
 export function signed(points: number) {
-  return (points > 0 ? "+" : "−") + Math.abs(points);
+  return points === 0 ? "0" : (points > 0 ? "+" : "−") + Math.abs(points);
 }
 
 function positionAt(play: NonNullable<Round["playback"]>, now: number) {
   return play.position + (play.playing ? Math.max(0, now - play.at) / 1000 : 0);
+}
+
+// All questions use the same clocks, including those opened after a modifier.
+function beginQuestion(r: Round, card: Card, pack: Pack, now: number) {
+  r.resolved = false;
+  delete r.outcome;
+  if (card.video || card.audio) {
+    r.playback = {
+      id: Array.from(crypto.getRandomValues(new Uint32Array(4))).join("-"),
+      playing: false,
+      position: 0,
+      at: now,
+      waiting: !!card.secret || pack.auto,
+    };
+  }
+  if (r.recipient !== undefined) {
+    r.selected = r.recipient;
+    if (r.playback) r.pausedReply = ANSWER_SECONDS * 1000;
+    else r.replyUntil = now + ANSWER_SECONDS * 1000;
+  } else {
+    r.left = pack.duration * 1000;
+    r.deadline = pack.auto && !r.playback ? now + r.left : null;
+  }
 }
 
 function questionExpired(r: Round, now: number) {
@@ -279,12 +311,27 @@ export function step(game: Session, event: Action, now = Date.now()): Session {
           : replyRemaining(prev, now),
     }),
   });
-  if (
-    event.type === "edit" &&
-    teams[event.id] &&
-    Number.isSafeInteger(event.score)
-  ) {
-    r.scores[event.id] = event.score;
+  if (event.type === "edit" || event.type === "editScores") {
+    if (event.type === "edit") {
+      if (
+        !Number.isInteger(event.id) ||
+        event.id < 0 ||
+        event.id >= teams.length
+      )
+        return game;
+      r.scores[event.id] = event.score;
+    } else {
+      if (!Array.isArray(event.scores) || event.scores.length !== teams.length)
+        return game;
+      r.scores = [...event.scores];
+    }
+    if (!r.scores.every(Number.isSafeInteger)) return game;
+    const changed = r.scores.flatMap((score, i) =>
+      score === prev.scores[i] ? [] : [teams[i] + " · " + signed(score)],
+    );
+    if (!changed.length) return game;
+    if (r.current !== null && r.outcome)
+      r.outcome = "Счёт исправлен. " + changed.join("   /   ");
     return save();
   }
   if (r.final) return game;
@@ -321,43 +368,30 @@ export function step(game: Session, event: Action, now = Date.now()): Session {
     delete r.outcome;
     delete r.questionPaused;
     const card = cardAt(field, event.id);
-    const special = card.secret || card.modifier;
+    delete r.afterModifier;
     delete r.playback;
-    if ((card.video || card.audio) && !card.modifier) {
-      r.playback = {
-        id: Array.from(crypto.getRandomValues(new Uint32Array(4))).join("-"),
-        playing: false,
-        position: 0,
-        at: now,
-        waiting: !!card.secret || pack.auto,
-      };
-    }
     Object.assign(r, {
       current: event.id,
-      left: special ? 0 : pack.duration * 1000,
-      deadline:
-        !special && !r.playback && pack.auto
-          ? now + pack.duration * 1000
-          : null,
+      left: 0,
+      deadline: null,
       reveal: 0,
       rejected: [],
       selected: null,
       resolved: false,
     });
+    if (!card.secret && !card.modifier) beginQuestion(r, card, pack, now);
     return save();
   }
-  const { price, secret, modifier } = cardAt(field, r.current);
+  const card = cardAt(field, r.current);
+  const { price, secret } = card;
+  const modifier = r.afterModifier ? undefined : card.modifier;
   const isTeam = (id: number) =>
     Number.isInteger(id) && id >= 0 && id < teams.length;
   if (secret && r.recipient === undefined) {
     if (event.type !== "pass" || !isTeam(event.id) || event.id === r.turn)
       return game;
     r.recipient = event.id;
-    if (!modifier) {
-      r.selected = event.id;
-      if (r.playback) r.pausedReply = ANSWER_SECONDS * 1000;
-      else r.replyUntil = now + ANSWER_SECONDS * 1000;
-    }
+    if (!modifier) beginQuestion(r, card, pack, now);
     return save();
   }
   const play = r.playback;
@@ -398,7 +432,16 @@ export function step(game: Session, event: Action, now = Date.now()): Session {
       r.outcome = "Бонус не выдан";
     } else if (event.type === "apply") {
       const points = delta(modifier);
-      if (modifier.kind === "swap") {
+      if (modifier.kind === "flip") {
+        const score = r.scores[actor];
+        r.scores[actor] = score === 0 ? 0 : -score;
+        r.outcome =
+          teams[actor] +
+          " · " +
+          signed(score) +
+          " → " +
+          signed(r.scores[actor]);
+      } else if (modifier.kind === "swap") {
         if (actor === r.turn) return game;
         [r.scores[actor], r.scores[r.turn]] = [
           r.scores[r.turn],
@@ -430,6 +473,12 @@ export function step(game: Session, event: Action, now = Date.now()): Session {
       r.outcome += "   /   " + teams[actor] + " · " + signed(change);
     }
     r.resolved = true;
+    return save();
+  }
+  if (modifier && card.withQuestion) {
+    if (event.type !== "showQuestion") return game;
+    r.afterModifier = true;
+    beginQuestion(r, card, pack, now);
     return save();
   }
   if (modifier && event.type !== "close") return game;
@@ -559,14 +608,16 @@ export function screen({ pack: p, teams, round: r }: Session, now: number) {
       text: "Передайте вопрос другой команде. Отказаться от него нельзя.",
       outcome: undefined,
     };
-  if (c.modifier)
+  if (c.modifier && !r.afterModifier)
     return {
       mode: "special" as const,
       passing: false,
       title:
         c.modifier.kind === "gift" && r.resolved
           ? "Результат выбора"
-          : "Модификатор",
+          : c.modifier.kind === "flip"
+            ? "Плюс на минус"
+            : "Модификатор",
       actor:
         r.recipient === undefined
           ? teams[r.turn]
@@ -639,7 +690,8 @@ export function valid(p: Pack) {
         !c.ai &&
         !c.si &&
         c.secret === undefined &&
-        c.modifier === undefined
+        c.modifier === undefined &&
+        c.withQuestion === undefined
       );
     }
     return (
@@ -648,10 +700,12 @@ export function valid(p: Pack) {
       (c.audio === undefined ||
         (c.video === undefined && validClip("audio", c.audio))) &&
       (c.secret === undefined || typeof c.secret === "boolean") &&
-      (c.modifier === undefined
-        ? (text(c.q) || !!c.qi || !!c.video || !!c.audio) &&
-          (text(c.a) || !!c.ai)
-        : validModifier(c.modifier, c.secret)) &&
+      (c.withQuestion === undefined ||
+        (typeof c.withQuestion === "boolean" && !!c.modifier)) &&
+      (c.modifier === undefined || validModifier(c.modifier, c.secret)) &&
+      ((!!c.modifier && !c.withQuestion) ||
+        ((text(c.q) || !!c.qi || !!c.video || !!c.audio) &&
+          (text(c.a) || !!c.ai))) &&
       [c.q, c.a, c.s].every((v) => typeof v === "string") &&
       [c.qi, c.ai, c.si].every(img)
     );

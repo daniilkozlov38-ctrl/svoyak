@@ -53,7 +53,10 @@ export function finish(items: Game[], draft: Draft) {
 }
 
 export function complete(card: Card) {
-  if (card.modifier) return validModifier(card.modifier, card.secret);
+  if (card.modifier) {
+    if (!validModifier(card.modifier, card.secret)) return false;
+    if (!card.withQuestion) return true;
+  }
   return Boolean(
     (card.q.trim() || card.qi || card.video || card.audio) &&
     (card.a.trim() || card.ai),

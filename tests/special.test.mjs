@@ -131,6 +131,8 @@ test("ordinary packs and exported modifiers validate, malformed effects do not",
   for (const card of [
     question,
     mod({ kind: "swap" }, true),
+    mod({ kind: "flip" }),
+    mod({ kind: "flip" }, true),
     mod({ kind: "loss", points: 1000 }),
     mod({ kind: "custom", text: "Задание", points: 0 }),
   ]) {

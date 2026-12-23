@@ -14,6 +14,7 @@ import {
   RefreshCw,
   ChevronRight,
   Maximize2,
+  Pencil,
 } from "lucide-react";
 import {
   type Action,
@@ -358,6 +359,94 @@ function chime(freq: number) {
     /* Sound is optional. */
   }
 }
+function ScoreEditor({
+  teams,
+  scores,
+  focus,
+  onSave,
+  onCancel,
+}: {
+  teams: string[];
+  scores: number[];
+  focus: number;
+  onSave: (scores: number[]) => void;
+  onCancel: () => void;
+}) {
+  const ref = useRef<HTMLDialogElement>(null);
+  const [values, setValues] = useState(() => scores.map(String));
+  useLayoutEffect(() => {
+    const dialog = ref.current!;
+    dialog.showModal();
+    const input = dialog.querySelectorAll("input")[focus];
+    input.focus();
+    input.select();
+    return () => dialog.close();
+  }, [focus]);
+  const next = values.map((value) => {
+    const v = value.trim().replace(/^−/, "-");
+    return /^[+-]?\d+$/.test(v) ? Number(v) : NaN;
+  });
+  const valid = next.every(Number.isSafeInteger);
+  const changed = next.some((value, i) => value !== scores[i]);
+  return (
+    <dialog
+      className="scoreEditor"
+      ref={ref}
+      aria-labelledby="scoreTitle"
+      onCancel={onCancel}
+    >
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (valid && changed) onSave(next);
+        }}
+      >
+        <h2 id="scoreTitle">Изменить счёт</h2>
+        <p>Введите новый общий счёт одной или нескольких команд.</p>
+        <div className="scoreRows">
+          {teams.map((team, i) => (
+            <label key={i}>
+              <span>
+                <Dot id={i} />
+                {team}
+              </span>
+              <input
+                aria-label={team}
+                autoComplete="off"
+                value={values[i]}
+                aria-invalid={!Number.isSafeInteger(next[i])}
+                onChange={(e) => {
+                  const value = e.target.value;
+                  setValues((old) =>
+                    old.map((v, id) => (id === i ? value : v)),
+                  );
+                }}
+              />
+            </label>
+          ))}
+        </div>
+        {!valid && (
+          <p className="scoreError" role="alert">
+            Укажите целое число баллов для каждой команды.
+          </p>
+        )}
+        <div className="flex">
+          <button type="button" onClick={onCancel}>
+            Отмена
+          </button>
+          <button
+            className="primary"
+            type="submit"
+            disabled={!valid || !changed}
+          >
+            Сохранить счёт
+          </button>
+        </div>
+      </form>
+    </dialog>
+  );
+}
+
 export function Host({
   game: g,
   save,
@@ -426,16 +515,22 @@ export function Host({
       });
     } else if (reply === 0) doIt({ type: "timeout" });
   }, [g, reply]);
-  function adjust(id: number) {
-    const value = prompt(
-      "Новый счёт команды «" + g.teams[id] + "»",
-      String(r.scores[id]),
-    );
-    if (value?.trim() && Number.isSafeInteger(Number(value)))
-      doIt({ type: "edit", id, score: Number(value) });
-  }
+  const [editing, adjust] = useState<number | null>(null);
   return (
     <div className="wrap host">
+      {editing !== null && (
+        <ScoreEditor
+          key={r.scores.join(",")}
+          teams={g.teams}
+          scores={r.scores}
+          focus={editing}
+          onCancel={() => adjust(null)}
+          onSave={(scores) => {
+            adjust(null);
+            doIt({ type: "editScores", scores });
+          }}
+        />
+      )}
       <header>
         <button className="plain" onClick={back}>
           <ArrowLeft />
@@ -478,7 +573,11 @@ export function Host({
           )}
           {c ? c.name + " · " + c.price : p.title}
         </h2>
-        <div className="flex">
+        <div className="flex scoreActions">
+          <button onClick={() => adjust(0)}>
+            <Pencil />
+            Изменить счёт
+          </button>
           <button
             disabled={!g.undo.length}
             onClick={() => doIt({ type: "undo" })}
@@ -522,7 +621,13 @@ export function Host({
           <Scores data={frame} edit={adjust} />
         </>
       ) : !c ? null : special ? (
-        <SpecialHost g={g} data={special} modifier={c.modifier} act={doIt} />
+        <SpecialHost
+          g={g}
+          data={special}
+          modifier={c.modifier}
+          withQuestion={c.withQuestion}
+          act={doIt}
+        />
       ) : (
         <div className="columns">
           <section className="card">

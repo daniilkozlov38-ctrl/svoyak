@@ -1345,3 +1345,57 @@ hr {
   orphans: 2;
   widows: 2;
 }
+
+.host .title,
+.scoreActions {
+  flex-wrap: wrap;
+}
+.scoreEditor {
+  width: min(94vw, 480px);
+  border: 0;
+  border-radius: 20px;
+  padding: clamp(16px, 4vw, 28px);
+  color: var(--ink);
+  box-shadow: 0 20px 70px #101f5940;
+}
+.scoreEditor::backdrop {
+  background: #0b153f85;
+}
+.scoreEditor h2 {
+  margin: 0;
+}
+.scoreEditor p {
+  margin: 8px 0 16px;
+  font-size: 15px;
+}
+.scoreEditor .scoreRows {
+  max-height: 52vh;
+  overflow: auto;
+  padding: 6px;
+}
+.scoreEditor label {
+  display: grid;
+  align-items: center;
+  gap: 12px;
+  grid-template-columns: minmax(0, 1fr) minmax(105px, 36%);
+  overflow-wrap: anywhere;
+  font-weight: 750;
+}
+.scoreEditor label + label {
+  margin-top: 12px;
+}
+.scoreEditor input {
+  text-align: right;
+  font-size: 18px;
+  font-variant-numeric: tabular-nums;
+}
+.scoreEditor .flex {
+  margin-top: 20px;
+  justify-content: flex-end;
+}
+.scoreEditor input[aria-invalid="true"] {
+  border-color: #b63229;
+}
+.scoreEditor .scoreError {
+  color: #b63229;
+}
