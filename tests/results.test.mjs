@@ -71,13 +71,43 @@ test("only the final rejected team reveals the result, with or without penalties
     }
   }
 });
-test("a secret question ends after a single miss or timeout and never leaks its answer before the pass", () => {
+test("a secret stays hidden after the recipient misses until a ruling or shared expiry", () => {
   const g = open({ secret: true });
   assert.doesNotMatch(JSON.stringify(screen(g, 80000)), /Итог|Разбор/);
   const passed = act(g, "pass", 80000, 1);
-  hidden(passed, 92000);
-  shown(act(passed, "wrong", 92000), 92000);
-  shown(act(passed, "timeout", 95000), 95000);
+  hidden(passed, 139999);
+  shown(act(passed, "right", 139999), 139999);
+  for (const [type, t] of [
+    ["wrong", 92000],
+    ["timeout", 140000],
+  ]) {
+    const shared = act(passed, type, t);
+    hidden(shared, t);
+    hidden(shared, t + 59999);
+    shown(shared, t + 60000);
+    const picked = act(shared, "pick", t + 3000);
+    hidden(picked, t + 3000);
+    for (const result of ["right", "wrong"])
+      shown(act(picked, result, t + 4000), t + 4000);
+  }
+});
+test("secret minute is independent of pack duration, shared timer supports pause and restart without penalties", () => {
+  const g = open({ secret: true }, { duration: 25, penalty: false });
+  const passed = act(g, "pass", 0, 1);
+  assert.equal(screen(passed, 0).duration, 60);
+  assert.equal(act(passed, "timeout", 15000), passed);
+  const shared = act(structuredClone(passed), "timeout", 70000);
+  assert.deepEqual(shared.round.scores, [0, 0]);
+  assert.equal(screen(shared, 70000).left, 25000);
+  const paused = act(shared, "pause", 75000);
+  hidden(paused, 100000);
+  const resumed = act(paused, "resume", 100000);
+  hidden(resumed, 119999);
+  const expired = act(resumed, "timeout", 120000);
+  shown(expired, 120000);
+  const restarted = act(expired, "restart", 121000);
+  hidden(restarted, 121000);
+  assert.equal(act(restarted, "pick", 121000, 1), restarted);
 });
 test("image-only results, blank optional solution and manual reveals", () => {
   const ai = "data:image/png;base64,QQ==",

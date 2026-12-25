@@ -161,8 +161,8 @@ test("a secret reply can be paused until judged, but late pause cannot prevent a
   const p = build();
   p.extraRounds[0][0].cards[0].secret = true;
   const g = act(act(advance(start(p, teams)), "open"), "pass", 0, 1);
-  const paused = act(g, "pause", 14999);
+  const paused = act(g, "pause", 59999);
   assert.equal(screen(paused, 80000).left, 1);
   assert.deepEqual(act(paused, "right", 80000).round.scores, [0, 200]);
-  assert.deepEqual(act(g, "pause", 15000).round.scores, [0, -200]);
+  assert.deepEqual(act(g, "pause", 60000).round.scores, [0, -200]);
 });

@@ -15,7 +15,7 @@ const pack = (card) => ({
 const act = (g, type, id, now = 100) => step(g, { type, id }, now);
 const open = (card) => act(start(pack(card), teams), "open", 0);
 
-test("secret hides the content and requires a different team before the 15 second clock starts", () => {
+test("secret hides the content and requires a different team before the 60 second clock starts", () => {
   const wait = open(question);
   assert.equal(wait.round.deadline, null);
   assert.equal(screen(wait, 90000).passing, true);
@@ -35,27 +35,43 @@ test("secret hides the content and requires a different team before the 15 secon
     assert.equal(act(wait, action, 1), wait);
   const handed = act(wait, "pass", 1, 90000);
   assert.equal(screen(handed, 90000).responding, teams[1]);
-  assert.equal(screen(handed, 90000).left, 15000);
+  assert.equal(screen(handed, 90000).left, 60000);
   assert.equal(screen(handed, 90000).text, question.q);
   for (const action of ["pass", "pick", "cancel", "answer", "close"])
     assert.equal(act(handed, action, 2, 91000), handed);
-  const won = act(handed, "right", 1, 104999);
+  const won = act(handed, "right", 1, 149999);
   assert.deepEqual(won.round.scores, [0, 200, 0]);
   assert.equal(won.round.turn, 1);
   assert.equal(screen(act(won, "answer"), 0).text, "Ответ");
 });
-test("secret timeout or wrong answer ends the attempt, undo gives a fresh attempt", () => {
+test("secret miss or late ruling opens the question to others and undo restores the recipient", () => {
   const g = act(open(question), "pass", 2);
   for (const a of ["timeout", "wrong", "right"]) {
-    const fail = act(g, a, 2, a === "wrong" ? 500 : 15100);
+    const t = a === "wrong" ? 500 : 60100;
+    const fail = act(g, a, 2, t);
     assert.deepEqual(fail.round.scores, [0, 0, -200]);
-    assert.ok(fail.round.resolved);
-    assert.equal(act(fail, "pick", 0), fail);
-    assert.equal(fail.round.deadline, null);
-    const undo = act(fail, "undo", 2, 20000);
-    assert.equal(screen(undo, 20000).left, a === "wrong" ? 14600 : 15000);
-    assert.deepEqual(act(undo, "right", 2, 21000).round.scores, [0, 0, 200]);
+    assert.equal(fail.round.resolved, false);
+    assert.equal(act(fail, "pick", 2, t), fail);
+    assert.equal(fail.round.deadline, t + 60000);
+    const undo = act(fail, "undo", 2, 80000);
+    assert.equal(screen(undo, 80000).left, a === "wrong" ? 59600 : 60000);
+    assert.deepEqual(act(undo, "right", 2, 81000).round.scores, [0, 0, 200]);
   }
+});
+test("other teams share the game clock, each gets a regular attempt and the sender can win", () => {
+  const passed = act(open(question), "pass", 2);
+  const shared = act(passed, "wrong", 2, 30000);
+  const second = act(shared, "pick", 1, 36000);
+  assert.equal(screen(second, 36000).duration, 15);
+  assert.equal(screen(second, 36000).left, 15000);
+  const missed = act(second, "timeout", 1, 51000);
+  assert.equal(screen(missed, 52000).left, 53000);
+  assert.deepEqual(missed.round.rejected, [2, 1]);
+  assert.equal(screen(missed, 52000).text, question.q);
+  const sender = act(missed, "pick", 0, 53000);
+  const won = act(sender, "right", 0, 54000);
+  assert.deepEqual(won.round.scores, [200, -200, -200]);
+  assert.equal(screen(won, 54000).text, question.a);
 });
 test("a secret swap is indistinguishable from a secret question until passed, then applies once", () => {
   const card = mod({ kind: "swap" }, true);

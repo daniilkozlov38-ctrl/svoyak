@@ -33,6 +33,7 @@ export type Pack = {
   extraRounds?: Topic[][];
 };
 export const ANSWER_SECONDS = 15;
+export const SECRET_SECONDS = 60;
 export type Round = {
   index?: number;
   scores: number[];
@@ -156,10 +157,15 @@ export function start(pack: Pack, teams: string[]): Session {
 }
 export const remaining = (r: Round, now: number) =>
   Math.max(0, r.deadline === null ? r.left : r.deadline - now);
+// The recipient stays on the round after a miss, but no longer has priority.
+export const exclusiveSecret = (r: Round) =>
+  r.recipient !== undefined && !r.rejected.includes(r.recipient);
+const replySeconds = (r: Round) =>
+  exclusiveSecret(r) ? SECRET_SECONDS : ANSWER_SECONDS;
 export const replyRemaining = (r: Round, now: number) =>
   r.replyUntil === undefined
-    ? (r.pausedReply ?? ANSWER_SECONDS * 1000)
-    : Math.max(0, Math.min(ANSWER_SECONDS * 1000, r.replyUntil - now));
+    ? (r.pausedReply ?? replySeconds(r) * 1000)
+    : Math.max(0, Math.min(replySeconds(r) * 1000, r.replyUntil - now));
 export const clock = (ms: number) =>
   [Math.floor(Math.ceil(ms / 1000) / 60), Math.ceil(ms / 1000) % 60]
     .map((x) => String(x).padStart(2, "0"))
@@ -233,8 +239,8 @@ function beginQuestion(r: Round, card: Card, pack: Pack, now: number) {
   }
   if (r.recipient !== undefined) {
     r.selected = r.recipient;
-    if (r.playback) r.pausedReply = ANSWER_SECONDS * 1000;
-    else r.replyUntil = now + ANSWER_SECONDS * 1000;
+    if (r.playback) r.pausedReply = SECRET_SECONDS * 1000;
+    else r.replyUntil = now + SECRET_SECONDS * 1000;
   } else {
     r.left = pack.duration * 1000;
     r.deadline = pack.auto && !r.playback ? now + r.left : null;
@@ -285,7 +291,7 @@ export function step(game: Session, event: Action, now = Date.now()): Session {
         replyUntil:
           old.selected === null || old.pausedReply !== undefined
             ? undefined
-            : now + (replyLeft ?? ANSWER_SECONDS * 1000),
+            : now + (replyLeft ?? replySeconds(old) * 1000),
         deadline: old.deadline === null ? null : now + old.left,
       },
       undo: undo.slice(0, -1),
@@ -495,8 +501,9 @@ export function step(game: Session, event: Action, now = Date.now()): Session {
     } else return game;
     return save();
   }
+  const exclusive = exclusiveSecret(r);
   if (
-    secret &&
+    exclusive &&
     !r.resolved &&
     event.type !== "right" &&
     event.type !== "wrong" &&
@@ -526,7 +533,13 @@ export function step(game: Session, event: Action, now = Date.now()): Session {
     return save();
   }
   // Keep the host's restart option after the main clock runs out.
-  if (event.type === "restart" && r.resolved && !secret && !r.reveal && !r.left)
+  if (
+    event.type === "restart" &&
+    r.resolved &&
+    !exclusive &&
+    !r.reveal &&
+    !r.left
+  )
     r.resolved = false;
   if (r.resolved) return game;
   if (r.selected !== null) {
@@ -539,10 +552,12 @@ export function step(game: Session, event: Action, now = Date.now()): Session {
       if (overdue) r.timedOut = id;
       if (pack.penalty) r.scores[id] -= price;
       r.rejected.push(id);
-      if (secret || r.rejected.length === teams.length) r.resolved = true;
-      // A suspended tab may wake after the answer timer has already expired.
+      if (r.rejected.length === teams.length) r.resolved = true;
       else {
-        r.deadline = (overdue ? prev.replyUntil! : now) + r.left;
+        // Only start the shared clock once other teams can see it's their turn.
+        if (exclusive) r.left = pack.duration * 1000;
+        const resumeAt = overdue && !exclusive ? prev.replyUntil! : now;
+        r.deadline = resumeAt + r.left;
         delete r.questionPaused;
       }
     } else if (event.type !== "cancel") return game;
@@ -640,7 +655,7 @@ export function screen({ pack: p, teams, round: r }: Session, now: number) {
     price: c.price,
     stage,
     responding: r.selected === null ? null : teams[r.selected],
-    duration: r.selected === null ? p.duration : ANSWER_SECONDS,
+    duration: r.selected === null ? p.duration : replySeconds(r),
     done,
     text: [c.q, c.a, c.s][stage],
     image: [c.qi, c.ai, c.si][stage] || "",

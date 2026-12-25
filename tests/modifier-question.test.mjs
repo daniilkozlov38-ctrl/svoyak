@@ -95,7 +95,7 @@ test("modifier → result → question is ordered and undoable, with one used ce
   }
 });
 
-test("one secret pass designates the modifier recipient and the only team allowed to answer", () => {
+test("one secret pass designates the modifier recipient and the first team to answer", () => {
   for (const [modifier, expected] of [
     [flip, [350, 200]],
     [{ kind: "swap" }, [-200, 350]],
@@ -108,12 +108,16 @@ test("one secret pass designates the modifier recipient and the only team allowe
     assert.equal(done.round.replyUntil, undefined);
     const q = act(done, "showQuestion", 45000);
     assert.equal(screen(q, 45000).responding, teams[1]);
-    assert.equal(q.round.replyUntil, 60000);
+    assert.equal(q.round.replyUntil, 105000);
     assert.equal(act(q, "pass", 47000), q);
-    const failed = act(q, "timeout", 60000);
+    const failed = act(q, "timeout", 105000);
     assert.deepEqual(failed.round.scores, [expected[0], expected[1] - 100]);
-    assert.equal(screen(failed, 60000).text, "Ответ");
-    assert.deepEqual(act(failed, "undo", 61000).round.scores, expected);
+    assert.equal(screen(failed, 105000).text, combo.q);
+    const picked = act(failed, "pick", 106000, 0);
+    const won = act(picked, "right", 107000);
+    assert.deepEqual(won.round.scores, [expected[0] + 100, expected[1] - 100]);
+    assert.equal(screen(won, 107000).text, combo.a);
+    assert.deepEqual(act(failed, "undo", 106000).round.scores, expected);
   }
 });
 
@@ -133,14 +137,14 @@ test("media waits until the question, including a ZIP round-trip, and manual tim
   const q = act(done, "showQuestion", 200);
   const frame = screen(q, 5000);
   assert.equal(frame.video.type, "audio/mpeg");
-  assert.equal(frame.left, 15000);
+  assert.equal(frame.left, 60000);
   assert.equal(frame.running, false);
   const ended = step(
     q,
     { type: "video", id: frame.video.id, command: "ended", position: 5 },
     6000,
   );
-  assert.equal(ended.round.replyUntil, 21000);
+  assert.equal(ended.round.replyUntil, 66000);
   const manual = start({ ...pack(combo), auto: false }, teams);
   assert.equal(
     act(act(act(manual, "open"), "apply"), "showQuestion").round.deadline,

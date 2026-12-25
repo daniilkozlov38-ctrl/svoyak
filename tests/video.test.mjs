@@ -76,14 +76,14 @@ test("video waits for playback, reveals no bytes and starts the clock once", () 
   );
 });
 
-test("secret video is hidden until passed, then gives the recipient 15 seconds after viewing", () => {
+test("secret video is hidden until passed, then gives the recipient 60 seconds after viewing", () => {
   const g = open(pack(true));
   assert.ok(!("video" in screen(g, 100)));
   const passed = step(g, { type: "pass", id: 1 }, 200);
-  assert.equal(screen(passed, 21000).left, 15000);
+  assert.equal(screen(passed, 21000).left, 60000);
   assert.ok(screen(passed, 21000).video.id);
   const ended = video(video(passed, "play", 0, 300), "ended", 21, 21300);
-  assert.equal(screen(ended, 22300).left, 14000);
+  assert.equal(screen(ended, 22300).left, 59000);
   assert.deepEqual(
     step(ended, { type: "right" }, 36000).round.scores,
     [0, 100],

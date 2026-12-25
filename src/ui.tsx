@@ -27,6 +27,7 @@ import {
   clock,
   remaining,
   replyRemaining,
+  exclusiveSecret,
   step,
   makeCode,
 } from "./game";
@@ -469,7 +470,8 @@ export function Host({
   const reply = replyRemaining(r, now);
   const frame = screen(g, now);
   const special = frame.mode === "special" ? frame : null;
-  const expired = !!c && !special && !c.secret && !left && !r.reveal;
+  const exclusive = exclusiveSecret(r);
+  const expired = !!c && !special && !exclusive && !left && !r.reveal;
   const automatic = frame.mode === "card" && frame.done && !r.reveal;
   const answerShown = automatic || r.reveal === 1;
   const solutionShown = automatic || r.reveal === 2;
@@ -632,14 +634,14 @@ export function Host({
         <div className="columns">
           <section className="card">
             <div className="between">
-              {c.secret ? (
+              {exclusive ? (
                 <b>Вопрос с секретом · {g.teams[r.recipient!]}</b>
               ) : (
                 <b className={"time " + (left <= 10000 ? "low" : "")}>
                   {clock(left)}
                 </b>
               )}
-              {!c.secret && r.selected !== null && (
+              {!exclusive && r.selected !== null && (
                 <span className="flex">
                   <Pause size={18} />
                   Вопрос на паузе
@@ -778,7 +780,7 @@ export function Host({
                     Неверно {p.penalty ? "−" + c.price : ""}
                   </button>
                 </div>
-                {!c.secret && (
+                {!exclusive && (
                   <button
                     className="plain"
                     onClick={() => doIt({ type: "cancel" })}

@@ -113,9 +113,9 @@ test("a secret audio question is revealed after the pass and grants the full res
   const g = open(p);
   assert.doesNotMatch(JSON.stringify(screen(g, 0)), /audio|song-data/);
   const passed = step(g, { type: "pass", id: 1 }, 1000);
-  assert.equal(screen(passed, 21000).left, 15000);
+  assert.equal(screen(passed, 21000).left, 60000);
   const ended = play(play(passed, "play", 0, 2000), "ended", 20, 22000);
-  assert.equal(screen(ended, 23000).left, 14000);
+  assert.equal(screen(ended, 23000).left, 59000);
   assert.deepEqual(
     step(ended, { type: "right" }, 36999).round.scores,
     [0, 100],
